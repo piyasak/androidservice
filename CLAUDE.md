@@ -34,6 +34,9 @@ The product spec is `PRD.md`. Progress and evidence live in `PROGRESS.md`.
 - `make dev` — run control plane (embedded NATS) + worker locally
 - `make e2e` — Playwright against a running local stack
 - `make compose-up` — full stack in Docker Compose
+- `./scripts/smoke.sh` — curl/jq end-to-end check against a running stack (prints SMOKE OK)
+- `make load` — control-plane benchmark with MOCK devices (tests/load; isolated DB on :8090)
+- API changes: update `packages/contracts/openapi.yaml`; `TestOpenAPICoversRoutes` fails on drift
 
 ## Conventions
 - Go: `gofmt`, `go vet`, errors wrapped with `%w`, context deadlines on every adapter call.
