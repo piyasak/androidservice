@@ -1,0 +1,532 @@
+openapi: 3.1.0
+info:
+  title: DroidFleet AI control-plane API
+  version: 0.5.0
+  description: |
+    Self-hosted Android device fleet with authorized workflow automation.
+
+    Conventions:
+    - All endpoints are under `/api/v1` and are tenant-scoped: the tenant comes from the caller's
+      token, never from the URL. Cross-tenant ids answer 404.
+    - Errors: `{"error": {"code", "message", "details", "request_id"}}`.
+    - Lists: `{"items": [...], "next_cursor": "..."}`. Pass `cursor` and `limit` (1..500, default 50).
+    - Mutations accept an `Idempotency-Key` header (multipart uploads excepted). Replaying a key with
+      the same body returns the stored response; with a different body, 422 `idempotency_mismatch`.
+    - Long-running actions answer 202 with an `operation_id`; poll `GET /operations/{id}` or subscribe
+      to `/events`.
+    - Mock devices carry `engine: "mock"` / `is_mock: true`. They run no Android OS.
+    - Permissions per endpoint are listed in `x-permission`. Roles: owner, admin, operator, viewer, auditor.
+    The worker protocol (`/api/v1/worker/*`) authenticates with a per-worker credential, not a user token.
+servers:
+  - url: http://127.0.0.1:8080
+security:
+  - bearer: []
+tags:
+  - {name: auth}
+  - {name: workers}
+  - {name: catalog}
+  - {name: devices}
+  - {name: workflows}
+  - {name: runs}
+  - {name: governance}
+  - {name: realtime}
+  - {name: worker-protocol}
+  - {name: ops}
+
+paths:
+  /healthz:
+    get: {tags: [ops], security: [], summary: "Liveness", responses: {'200': {description: "ok"}}}
+  /readyz:
+    get: {tags: [ops], security: [], summary: "Readiness (database and bus reachable)", responses: {'200': {description: "ready"}, '503': {description: "not ready"}}}
+  /metrics:
+    get:
+      tags: [ops]
+      summary: "Prometheus metrics"
+      description: "Requires `Authorization: Bearer $METRICS_TOKEN` when METRICS_TOKEN is set."
+      security: []
+      responses: {'200': {description: "Prometheus text format"}}
+
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      security: []
+      summary: "Local login (AUTH_MODE=local)"
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [email, password], properties: {email: {type: string, format: email}, password: {type: string}}}}}
+      responses:
+        '200': {description: "token", content: {application/json: {schema: {type: object, properties: {access_token: {type: string}, token_type: {const: Bearer}, expires_at: {type: string, format: date-time}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+  /api/v1/auth/config:
+    get: {tags: [auth], security: [], summary: "Auth mode and demo banner flags", responses: {'200': {$ref: '#/components/responses/Object'}}}
+  /api/v1/me:
+    get:
+      tags: [auth]
+      summary: "Current user, memberships and the permissions of each role"
+      responses: {'200': {$ref: '#/components/responses/Object'}, '401': {$ref: '#/components/responses/Error'}}
+
+  /api/v1/workers:
+    get: {tags: [workers], x-permission: read, summary: "List workers with capabilities and resources", parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/cursor'}], responses: {'200': {$ref: '#/components/responses/Page'}}}
+  /api/v1/workers/{id}:
+    get: {tags: [workers], x-permission: read, parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {$ref: '#/components/responses/Object'}, '404': {$ref: '#/components/responses/Error'}}}
+  /api/v1/workers/enrollment-tokens:
+    post:
+      tags: [workers]
+      x-permission: worker.manage
+      summary: "Create a single-use, expiring enrollment token (shown once)"
+      requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, ttl_minutes: {type: integer, minimum: 1}}}}}}
+      responses: {'201': {$ref: '#/components/responses/Object'}}
+  /api/v1/workers/{id}/drain:
+    post:
+      tags: [workers]
+      x-permission: worker.manage
+      parameters: [{$ref: '#/components/parameters/id'}]
+      requestBody: {content: {application/json: {schema: {type: object, properties: {draining: {type: boolean}}}}}}
+      responses: {'200': {$ref: '#/components/responses/Object'}}
+  /api/v1/workers/{id}/revoke:
+    post: {tags: [workers], x-permission: worker.manage, summary: "Revoke the worker credential", parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {$ref: '#/components/responses/Object'}}}
+  /api/v1/capabilities:
+    get: {tags: [workers], x-permission: read, summary: "Engines and features available across online workers", responses: {'200': {$ref: '#/components/responses/Object'}}}
+
+  /api/v1/profiles:
+    get: {tags: [catalog], x-permission: read, responses: {'200': {$ref: '#/components/responses/Page'}}}
+    post:
+      tags: [catalog]
+      x-permission: catalog.manage
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [name, cpu_cores, ram_mb, disk_gb, width, height, dpi, abi], properties: {name: {type: string}, cpu_cores: {type: integer}, ram_mb: {type: integer}, disk_gb: {type: integer}, width: {type: integer}, height: {type: integer}, dpi: {type: integer}, abi: {type: string, enum: [x86_64, arm64-v8a]}}}}}
+      responses: {'201': {$ref: '#/components/responses/Object'}, '422': {$ref: '#/components/responses/Error'}}
+  /api/v1/profiles/{id}:
+    delete: {tags: [catalog], x-permission: catalog.manage, parameters: [{$ref: '#/components/parameters/id'}], responses: {'204': {description: "deleted"}, '409': {$ref: '#/components/responses/Error'}}}
+  /api/v1/images:
+    get: {tags: [catalog], x-permission: read, responses: {'200': {$ref: '#/components/responses/Page'}}}
+    post:
+      tags: [catalog]
+      x-permission: catalog.manage
+      summary: "Register an image reference (unapproved until license review)"
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [name, engine, abi, android_version, source_ref], properties: {name: {type: string}, engine: {type: string, enum: [mock, redroid, avd, cuttlefish, adb]}, abi: {type: string}, android_version: {type: string}, source_ref: {type: string}, license_note: {type: string}}}}}
+      responses: {'201': {$ref: '#/components/responses/Object'}}
+  /api/v1/images/{id}/approve:
+    post:
+      tags: [catalog]
+      x-permission: catalog.manage
+      parameters: [{$ref: '#/components/parameters/id'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [license_reviewed], properties: {license_reviewed: {const: true}}}}}}
+      responses: {'200': {$ref: '#/components/responses/Object'}}
+  /api/v1/images/{id}:
+    delete: {tags: [catalog], x-permission: catalog.manage, parameters: [{$ref: '#/components/parameters/id'}], responses: {'204': {description: "deleted"}}}
+  /api/v1/apps:
+    get: {tags: [catalog], x-permission: read, responses: {'200': {$ref: '#/components/responses/Page'}}}
+    post:
+      tags: [catalog]
+      x-permission: catalog.manage
+      summary: "Upload an APK (multipart field `file`); metadata is parsed and the APK hashed"
+      requestBody: {required: true, content: {multipart/form-data: {schema: {type: object, properties: {file: {type: string, format: binary}}}}}}
+      responses: {'201': {$ref: '#/components/responses/Object'}, '413': {$ref: '#/components/responses/Error'}, '422': {$ref: '#/components/responses/Error'}}
+  /api/v1/apps/{id}/approve:
+    post:
+      tags: [catalog]
+      x-permission: catalog.manage
+      parameters: [{$ref: '#/components/parameters/id'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [sha256], properties: {sha256: {type: string, description: "must match the stored hash"}}}}}}
+      responses: {'200': {$ref: '#/components/responses/Object'}}
+  /api/v1/apps/{id}:
+    delete: {tags: [catalog], x-permission: catalog.manage, parameters: [{$ref: '#/components/parameters/id'}], responses: {'204': {description: "deleted"}}}
+  /api/v1/integrations:
+    get: {tags: [catalog], x-permission: read, responses: {'200': {$ref: '#/components/responses/Page'}}}
+    post:
+      tags: [catalog]
+      x-permission: catalog.manage
+      summary: "Register an HTTP integration (SSRF-checked; private ranges only with allow_private and server opt-in)"
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, base_url], properties: {name: {type: string}, base_url: {type: string, format: uri}, allow_private: {type: boolean}}}}}}
+      responses: {'201': {$ref: '#/components/responses/Object'}, '422': {$ref: '#/components/responses/Error'}}
+  /api/v1/integrations/{id}:
+    delete: {tags: [catalog], x-permission: catalog.manage, parameters: [{$ref: '#/components/parameters/id'}], responses: {'204': {description: "deleted"}}}
+  /api/v1/secrets:
+    get: {tags: [catalog], x-permission: read, summary: "List secret names (values are never returned)", responses: {'200': {$ref: '#/components/responses/Page'}}}
+    post:
+      tags: [catalog]
+      x-permission: secret.manage
+      summary: "Create or rotate a secret (encrypted at rest; resolved by workers at step time)"
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, value], properties: {name: {type: string}, value: {type: string, writeOnly: true}}}}}}
+      responses: {'201': {$ref: '#/components/responses/Object'}}
+  /api/v1/secrets/{id}:
+    delete: {tags: [catalog], x-permission: secret.manage, parameters: [{$ref: '#/components/parameters/id'}], responses: {'204': {description: "deleted"}}}
+
+  /api/v1/devices:
+    get:
+      tags: [devices]
+      x-permission: read
+      parameters:
+        - {$ref: '#/components/parameters/limit'}
+        - {$ref: '#/components/parameters/cursor'}
+        - {name: state, in: query, schema: {type: string}}
+        - {name: worker_id, in: query, schema: {type: string, format: uuid}}
+        - {name: label, in: query, description: 'key=value', schema: {type: string}}
+        - {name: q, in: query, description: "name contains", schema: {type: string}}
+      responses: {'200': {$ref: '#/components/responses/Page'}}
+    post:
+      tags: [devices]
+      x-permission: device.manage
+      summary: "Create a device; the scheduler places it on a capable worker"
+      parameters: [{$ref: '#/components/parameters/idempotency'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [name, profile_id, image_id], properties: {name: {type: string}, profile_id: {type: string, format: uuid}, image_id: {type: string, format: uuid}, labels: {$ref: '#/components/schemas/Labels'}, start: {type: boolean}, worker_id: {type: string, format: uuid}}}}}
+      responses:
+        '202': {description: "accepted", content: {application/json: {schema: {type: object, properties: {device: {$ref: '#/components/schemas/Device'}, operation_id: {type: string, format: uuid}}}}}}
+        '403': {description: "quota_exceeded", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: 'unsupported_or_no_capacity (details list each worker and its reasons) or image_not_approved', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/v1/devices/clone:
+    post:
+      tags: [devices]
+      x-permission: device.manage
+      summary: "Create a device from a snapshot"
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [snapshot_id, name], properties: {snapshot_id: {type: string, format: uuid}, name: {type: string}, labels: {$ref: '#/components/schemas/Labels'}}}}}}
+      responses: {'202': {$ref: '#/components/responses/Object'}}
+  /api/v1/devices/{id}:
+    get: {tags: [devices], x-permission: read, parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {description: "device", content: {application/json: {schema: {$ref: '#/components/schemas/Device'}}}}, '404': {$ref: '#/components/responses/Error'}}}
+    patch:
+      tags: [devices]
+      x-permission: device.manage
+      parameters: [{$ref: '#/components/parameters/id'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {name: {type: string}, labels: {$ref: '#/components/schemas/Labels'}}}}}}
+      responses: {'200': {$ref: '#/components/responses/Object'}}
+    delete:
+      tags: [devices]
+      x-permission: device.manage
+      summary: "Delete (destructive; requires ?confirm=<device name>)"
+      parameters: [{$ref: '#/components/parameters/id'}, {name: confirm, in: query, required: true, schema: {type: string}}]
+      responses: {'202': {$ref: '#/components/responses/Object'}, '400': {$ref: '#/components/responses/Error'}}
+  /api/v1/devices/{id}/actions:
+    post:
+      tags: [devices]
+      x-permission: device.operate
+      parameters: [{$ref: '#/components/parameters/id'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [action], properties: {action: {type: string, enum: [start, stop, restart, clear_quarantine]}}}}}}
+      responses: {'202': {$ref: '#/components/responses/Object'}, '200': {$ref: '#/components/responses/Object'}, '409': {$ref: '#/components/responses/Error'}}
+  /api/v1/devices/{id}/sessions:
+    post:
+      tags: [realtime]
+      x-permission: device.view (view) / device.control (control)
+      summary: "Open a view or control session; returns a single-use ticket for /stream"
+      parameters: [{$ref: '#/components/parameters/id'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [mode], properties: {mode: {type: string, enum: [view, control]}}}}}}
+      responses: {'201': {$ref: '#/components/responses/Object'}, '403': {$ref: '#/components/responses/Error'}}
+  /api/v1/devices/{id}/apps:
+    get: {tags: [devices], x-permission: read, parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {$ref: '#/components/responses/Page'}}}
+    post:
+      tags: [devices]
+      x-permission: device.operate
+      summary: "Install an approved app"
+      parameters: [{$ref: '#/components/parameters/id'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [app_id], properties: {app_id: {type: string, format: uuid}}}}}}
+      responses: {'202': {$ref: '#/components/responses/Object'}}
+  /api/v1/devices/{id}/apps/{app_id}/{action}:
+    post:
+      tags: [devices]
+      x-permission: device.operate
+      parameters:
+        - {$ref: '#/components/parameters/id'}
+        - {name: app_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: action, in: path, required: true, schema: {type: string, enum: [launch, stop]}}
+      responses: {'202': {$ref: '#/components/responses/Object'}}
+  /api/v1/devices/{id}/snapshots:
+    post:
+      tags: [devices]
+      x-permission: device.manage
+      parameters: [{$ref: '#/components/parameters/id'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: {type: string}}}}}}
+      responses: {'202': {$ref: '#/components/responses/Object'}, '422': {$ref: '#/components/responses/Error'}}
+  /api/v1/devices/{id}/ai/propose:
+    post:
+      tags: [devices]
+      x-permission: ai.propose
+      summary: "Ask the optional vision service for proposed actions (policy-checked; never executed automatically unless auto_allowed and approved)"
+      parameters: [{$ref: '#/components/parameters/id'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [goal], properties: {goal: {type: string, maxLength: 500}}}}}}
+      responses: {'201': {$ref: '#/components/responses/Object'}, '503': {description: "feature_disabled or vision unavailable", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}}
+  /api/v1/snapshots:
+    get: {tags: [devices], x-permission: read, responses: {'200': {$ref: '#/components/responses/Page'}}}
+  /api/v1/operations:
+    get: {tags: [devices], x-permission: read, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/cursor'}], responses: {'200': {$ref: '#/components/responses/Page'}}}
+  /api/v1/operations/{id}:
+    get: {tags: [devices], x-permission: read, parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {$ref: '#/components/responses/Object'}}}
+  /api/v1/ai/proposals:
+    get: {tags: [devices], x-permission: read, responses: {'200': {$ref: '#/components/responses/Page'}}}
+  /api/v1/ai/proposals/{id}/{decision}:
+    post:
+      tags: [devices]
+      x-permission: ai.propose
+      summary: "Approve (executes one accepted action) or reject a proposal set"
+      parameters:
+        - {$ref: '#/components/parameters/id'}
+        - {name: decision, in: path, required: true, schema: {type: string, enum: [approve, reject]}}
+      requestBody: {content: {application/json: {schema: {type: object, properties: {index: {type: integer, minimum: 0}}}}}}
+      responses: {'200': {$ref: '#/components/responses/Object'}, '409': {$ref: '#/components/responses/Error'}}
+
+  /api/v1/workflows:
+    get: {tags: [workflows], x-permission: read, responses: {'200': {$ref: '#/components/responses/Page'}}}
+    post:
+      tags: [workflows]
+      x-permission: workflow.edit
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, graph], properties: {name: {type: string}, description: {type: string}, graph: {$ref: '#/components/schemas/Graph'}}}}}}
+      responses: {'201': {$ref: '#/components/responses/Object'}, '422': {description: "graph validation issues in details", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}}
+  /api/v1/workflows/validate:
+    post:
+      tags: [workflows]
+      x-permission: read
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {graph: {$ref: '#/components/schemas/Graph'}}}}}}
+      responses: {'200': {description: '{valid, issues[]}', content: {application/json: {schema: {type: object}}}}}
+  /api/v1/workflows/node-types:
+    get: {tags: [workflows], x-permission: read, summary: "Node catalogue with parameter specs (drives the editor)", responses: {'200': {$ref: '#/components/responses/Object'}}}
+  /api/v1/workflows/from-recording:
+    post:
+      tags: [workflows]
+      x-permission: workflow.edit
+      summary: "Convert a recorded live-control session into a draft workflow"
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name, steps], properties: {name: {type: string}, package: {type: string}, steps: {type: array, items: {type: object}}}}}}}
+      responses: {'201': {$ref: '#/components/responses/Object'}}
+  /api/v1/workflows/{id}:
+    get: {tags: [workflows], x-permission: read, summary: "Workflow with draft graph, latest_version and published_version", parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {$ref: '#/components/responses/Object'}}}
+    delete: {tags: [workflows], x-permission: workflow.edit, summary: "Archive", parameters: [{$ref: '#/components/parameters/id'}], responses: {'204': {description: "archived"}}}
+  /api/v1/workflows/{id}/draft:
+    put:
+      tags: [workflows]
+      x-permission: workflow.edit
+      summary: "Save the draft as a new immutable version"
+      parameters: [{$ref: '#/components/parameters/id'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [graph], properties: {graph: {$ref: '#/components/schemas/Graph'}}}}}}
+      responses: {'200': {$ref: '#/components/responses/Object'}, '422': {$ref: '#/components/responses/Error'}}
+  /api/v1/workflows/{id}/versions/{version}:
+    get: {tags: [workflows], x-permission: read, parameters: [{$ref: '#/components/parameters/id'}, {$ref: '#/components/parameters/version'}], responses: {'200': {$ref: '#/components/responses/Object'}}}
+  /api/v1/workflows/{id}/versions/{version}/publish:
+    post: {tags: [workflows], x-permission: workflow.edit, parameters: [{$ref: '#/components/parameters/id'}, {$ref: '#/components/parameters/version'}], responses: {'200': {$ref: '#/components/responses/Object'}}}
+
+  /api/v1/runs:
+    get: {tags: [runs], x-permission: read, parameters: [{name: workflow_id, in: query, schema: {type: string, format: uuid}}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/cursor'}], responses: {'200': {$ref: '#/components/responses/Page'}}}
+    post:
+      tags: [runs]
+      x-permission: run.execute
+      summary: "Run the published (or given) version on devices or a label selector"
+      parameters: [{$ref: '#/components/parameters/idempotency'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workflow_id, target]
+              properties:
+                workflow_id: {type: string, format: uuid}
+                version: {type: integer}
+                concurrency: {type: integer, minimum: 1, maximum: 100}
+                inputs: {type: object, additionalProperties: {type: [string, number, boolean]}}
+                target: {$ref: '#/components/schemas/RunTarget'}
+      responses: {'202': {description: '{run_id}', content: {application/json: {schema: {type: object, properties: {run_id: {type: string, format: uuid}}}}}}, '422': {$ref: '#/components/responses/Error'}}
+  /api/v1/runs/{id}:
+    get: {tags: [runs], x-permission: read, summary: "Run with per-device status and step results", parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {$ref: '#/components/responses/Object'}}}
+  /api/v1/runs/{id}/cancel:
+    post: {tags: [runs], x-permission: run.execute, parameters: [{$ref: '#/components/parameters/id'}], responses: {'202': {$ref: '#/components/responses/Object'}, '409': {$ref: '#/components/responses/Error'}}}
+  /api/v1/runs/{id}/retry:
+    post: {tags: [runs], x-permission: run.execute, summary: "New run with the same version, inputs and failed devices", parameters: [{$ref: '#/components/parameters/id'}], responses: {'202': {$ref: '#/components/responses/Object'}}}
+  /api/v1/runs/{id}/steps/{step_id}/{decision}:
+    post:
+      tags: [runs]
+      x-permission: run.execute
+      summary: "Decide a human_approval step"
+      parameters:
+        - {$ref: '#/components/parameters/id'}
+        - {name: step_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: decision, in: path, required: true, schema: {type: string, enum: [approve, reject]}}
+      responses: {'200': {$ref: '#/components/responses/Object'}, '409': {$ref: '#/components/responses/Error'}}
+  /api/v1/schedules:
+    get: {tags: [runs], x-permission: read, responses: {'200': {$ref: '#/components/responses/Page'}}}
+    post:
+      tags: [runs]
+      x-permission: workflow.edit
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [name, workflow_id, cron, target], properties: {name: {type: string}, workflow_id: {type: string, format: uuid}, cron: {type: string, description: "5-field cron"}, timezone: {type: string, default: UTC}, target: {$ref: '#/components/schemas/RunTarget'}, concurrency: {type: integer}, enabled: {type: boolean}}}}}
+      responses: {'201': {$ref: '#/components/responses/Object'}, '422': {$ref: '#/components/responses/Error'}}
+  /api/v1/schedules/{id}:
+    patch: {tags: [runs], x-permission: workflow.edit, parameters: [{$ref: '#/components/parameters/id'}], requestBody: {content: {application/json: {schema: {type: object}}}}, responses: {'200': {$ref: '#/components/responses/Object'}}}
+    delete: {tags: [runs], x-permission: workflow.edit, parameters: [{$ref: '#/components/parameters/id'}], responses: {'204': {description: "deleted"}}}
+  /api/v1/artifacts/{id}/url:
+    post: {tags: [runs], x-permission: read, summary: "Short-lived signed URL for an artifact", parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {$ref: '#/components/responses/Object'}}}
+  /api/v1/artifacts/{id}/content:
+    get:
+      tags: [runs]
+      security: []
+      summary: "Artifact bytes (signed URL parameters required; tampered or expired links are rejected)"
+      parameters: [{$ref: '#/components/parameters/id'}, {name: t, in: query, required: true, schema: {type: string, format: uuid}}, {name: exp, in: query, required: true, schema: {type: integer}}, {name: sig, in: query, required: true, schema: {type: string}}]
+      responses: {'200': {description: "content"}, '403': {$ref: '#/components/responses/Error'}}
+
+  /api/v1/metrics/summary:
+    get: {tags: [governance], x-permission: read, summary: "Dashboard counters", responses: {'200': {$ref: '#/components/responses/Object'}}}
+  /api/v1/alerts:
+    get: {tags: [governance], x-permission: read, responses: {'200': {$ref: '#/components/responses/Page'}}}
+  /api/v1/alerts/{id}/{action}:
+    post:
+      tags: [governance]
+      x-permission: alert.manage
+      parameters: [{$ref: '#/components/parameters/id'}, {name: action, in: path, required: true, schema: {type: string, enum: [ack, resolve]}}]
+      responses: {'200': {$ref: '#/components/responses/Object'}}
+  /api/v1/audit:
+    get: {tags: [governance], x-permission: audit.read, summary: "Append-only audit log", parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/cursor'}], responses: {'200': {$ref: '#/components/responses/Page'}}}
+  /api/v1/usage:
+    get: {tags: [governance], x-permission: read, responses: {'200': {$ref: '#/components/responses/Object'}}}
+  /api/v1/entitlements:
+    get: {tags: [governance], x-permission: read, summary: "Effective limits, uploaded entitlements and trusted key ids", responses: {'200': {$ref: '#/components/responses/Object'}}}
+    post:
+      tags: [governance]
+      x-permission: billing.manage
+      summary: "Upload an Ed25519-signed entitlement (verified offline against ENTITLEMENT_PUBLIC_KEYS)"
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [key_id, payload, signature], properties: {key_id: {type: string}, payload: {type: string, contentEncoding: base64}, signature: {type: string, contentEncoding: base64}}}}}}
+      responses: {'201': {$ref: '#/components/responses/Object'}, '422': {$ref: '#/components/responses/Error'}}
+  /api/v1/users:
+    get: {tags: [governance], x-permission: read, responses: {'200': {$ref: '#/components/responses/Page'}}}
+    post:
+      tags: [governance]
+      x-permission: user.manage
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [email, role], properties: {email: {type: string}, display_name: {type: string}, role: {$ref: '#/components/schemas/Role'}, password: {type: string, writeOnly: true}}}}}}
+      responses: {'201': {$ref: '#/components/responses/Object'}}
+  /api/v1/users/{id}:
+    patch:
+      tags: [governance]
+      x-permission: user.manage
+      parameters: [{$ref: '#/components/parameters/id'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {role: {$ref: '#/components/schemas/Role'}}}}}}
+      responses: {'200': {$ref: '#/components/responses/Object'}, '409': {description: "cannot remove the last owner", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}}
+    delete: {tags: [governance], x-permission: user.manage, parameters: [{$ref: '#/components/parameters/id'}], responses: {'204': {description: "removed"}}}
+  /api/v1/settings:
+    get: {tags: [governance], x-permission: read, responses: {'200': {$ref: '#/components/responses/Object'}}}
+    put:
+      tags: [governance]
+      x-permission: billing.manage
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {artifact_retention_days: {type: integer}, ai_enabled: {type: boolean}, reserve_pct: {type: integer}, display_name: {type: string}}}}}}
+      responses: {'200': {$ref: '#/components/responses/Object'}}
+
+  /api/v1/events/ticket:
+    post: {tags: [realtime], x-permission: read, summary: "Single-use ticket for the /events WebSocket", responses: {'201': {$ref: '#/components/responses/Object'}}}
+  /api/v1/events:
+    get:
+      tags: [realtime]
+      security: []
+      summary: "WebSocket of tenant events (`?ticket=`)"
+      description: 'Messages: `{"type": "device.updated|run.updated|operation.updated|worker.updated|alert.created", "id", "data"}`.'
+      parameters: [{name: ticket, in: query, required: true, schema: {type: string}}]
+      responses: {'101': {description: "switching protocols"}}
+  /api/v1/stream:
+    get:
+      tags: [realtime]
+      security: []
+      summary: "WebSocket screen stream and (control mode) input (`?ticket=` from POST /devices/{id}/sessions)"
+      description: |
+        Binary frames: 2-byte big-endian header length, JSON header `{s, n, t, w, h, ct}`, then JPEG bytes.
+        Text messages from the client (control mode only): `{"type": "tap|swipe|text|key", ...}`, validated
+        and rate-limited server-side; each is acknowledged and recorded in the audit log.
+      parameters: [{name: ticket, in: query, required: true, schema: {type: string}}]
+      responses: {'101': {description: "switching protocols"}}
+
+  /api/v1/worker/enroll:
+    post:
+      tags: [worker-protocol]
+      security: []
+      summary: "Exchange a single-use enrollment token for a worker credential"
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [token, name], properties: {token: {type: string}, name: {type: string}, hostname: {type: string}, os: {type: string}, arch: {type: string}, version: {type: string}}}}}}
+      responses: {'201': {$ref: '#/components/responses/Object'}, '401': {$ref: '#/components/responses/Error'}}
+  /api/v1/worker/heartbeat:
+    post: {tags: [worker-protocol], security: [{worker: []}], summary: "Capabilities, resources and device inventory", requestBody: {required: true, content: {application/json: {schema: {type: object}}}}, responses: {'200': {$ref: '#/components/responses/Object'}}}
+  /api/v1/worker/operations/claim:
+    post:
+      tags: [worker-protocol]
+      security: [{worker: []}]
+      summary: "Long-poll claim of queued operations (SKIP LOCKED; each carries a lease and fencing token)"
+      parameters: [{name: wait, in: query, schema: {type: integer, maximum: 30}}]
+      responses: {'200': {$ref: '#/components/responses/Object'}}
+  /api/v1/worker/operations/{id}/complete:
+    post: {tags: [worker-protocol], security: [{worker: []}], summary: "Complete an operation (stale fencing tokens are rejected with 409)", parameters: [{$ref: '#/components/parameters/id'}], requestBody: {required: true, content: {application/json: {schema: {type: object}}}}, responses: {'200': {$ref: '#/components/responses/Object'}, '409': {$ref: '#/components/responses/Error'}}}
+  /api/v1/worker/operations/{id}/extend:
+    post: {tags: [worker-protocol], security: [{worker: []}], summary: "Extend the operation lease", parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {$ref: '#/components/responses/Object'}, '409': {$ref: '#/components/responses/Error'}}}
+  /api/v1/worker/steps:
+    post: {tags: [worker-protocol], security: [{worker: []}], summary: "Report a workflow step result", requestBody: {required: true, content: {application/json: {schema: {type: object}}}}, responses: {'200': {$ref: '#/components/responses/Object'}}}
+  /api/v1/worker/steps/{id}:
+    get: {tags: [worker-protocol], security: [{worker: []}], summary: "Poll a step (e.g. human_approval decision)", parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {$ref: '#/components/responses/Object'}}}
+  /api/v1/worker/secrets/resolve:
+    post: {tags: [worker-protocol], security: [{worker: []}], summary: "Resolve a secret for a running step it belongs to (audited)", requestBody: {required: true, content: {application/json: {schema: {type: object}}}}, responses: {'200': {$ref: '#/components/responses/Object'}, '403': {$ref: '#/components/responses/Error'}}}
+  /api/v1/worker/artifacts:
+    post: {tags: [worker-protocol], security: [{worker: []}], summary: "Upload a step artifact (screenshot, log)", requestBody: {required: true, content: {multipart/form-data: {schema: {type: object}}}}, responses: {'201': {$ref: '#/components/responses/Object'}}}
+  /api/v1/worker/integrations/call:
+    post:
+      tags: [worker-protocol]
+      security: [{worker: []}]
+      summary: "Proxy an http_request step through the control plane (SSRF-checked against the registered integration; fencing token required)"
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [operation_id, fencing_token, integration, method, path], properties: {operation_id: {type: string, format: uuid}, fencing_token: {type: integer}, integration: {type: string}, method: {type: string, enum: [GET, POST, PUT]}, path: {type: string}, body: {type: string}}}}}}
+      responses: {'200': {$ref: '#/components/responses/Object'}, '409': {$ref: '#/components/responses/Error'}, '422': {$ref: '#/components/responses/Error'}}
+  /api/v1/worker/link:
+    get:
+      tags: [worker-protocol]
+      security: [{worker: []}]
+      summary: "Worker link WebSocket carrying screen frames and control input between gateway and worker"
+      responses: {'101': {description: "switching protocols"}}
+  /api/v1/worker/apps/{id}/download:
+    get: {tags: [worker-protocol], security: [{worker: []}], summary: "Download an approved APK for an install operation", parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {description: "APK bytes"}}}
+
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT, description: User access token from /auth/login (or Supabase JWT when AUTH_MODE=supabase)}
+    worker: {type: http, scheme: bearer, description: Per-worker credential from /worker/enroll}
+  parameters:
+    id: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    version: {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+    limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 50}}
+    cursor: {name: cursor, in: query, schema: {type: string}}
+    idempotency: {name: Idempotency-Key, in: header, schema: {type: string, maxLength: 200}}
+  responses:
+    Error: {description: "error", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Object: {description: "ok", content: {application/json: {schema: {type: object}}}}
+    Page: {description: "page", content: {application/json: {schema: {$ref: '#/components/schemas/Page'}}}}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties: {code: {type: string}, message: {type: string}, details: {}, request_id: {type: string}}
+    Page:
+      type: object
+      properties: {items: {type: array, items: {type: object}}, next_cursor: {type: [string, 'null']}}
+    Labels: {type: object, additionalProperties: {type: string}, maxProperties: 32}
+    Role: {type: string, enum: [owner, admin, operator, viewer, auditor]}
+    RunTarget:
+      type: object
+      description: "Exactly one of device_ids or labels."
+      properties: {device_ids: {type: array, items: {type: string, format: uuid}}, labels: {$ref: '#/components/schemas/Labels'}}
+    Device:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        state: {type: string, enum: [pending, provisioning, stopped, starting, running, stopping, error, deleting, deleted, unknown]}
+        desired_state: {type: string}
+        engine: {type: string, enum: [mock, redroid, avd, cuttlefish, adb]}
+        is_mock: {type: boolean}
+        worker_id: {type: [string, 'null']}
+        labels: {$ref: '#/components/schemas/Labels'}
+        quarantined: {type: boolean}
+    Graph:
+      type: object
+      description: "Versioned workflow DAG; node types and their params are listed by GET /workflows/node-types."
+      required: [schema_version, nodes, edges]
+      properties:
+        schema_version: {const: 1}
+        inputs: {type: array, items: {type: object, properties: {name: {type: string}, type: {type: string, enum: [string, number, bool]}, required: {type: boolean}, default: {}}}}
+        nodes: {type: array, items: {type: object, required: [id, type], properties: {id: {type: string}, type: {type: string}, params: {type: object}, retry: {type: object}, timeout_ms: {type: integer}, position: {type: object}}}}
+        edges: {type: array, items: {type: object, required: [from, to], properties: {from: {type: string}, to: {type: string}, label: {type: string}}}}
