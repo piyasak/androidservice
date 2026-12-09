@@ -86,6 +86,8 @@ func (s *Server) getWorkflow(c *rc) error {
 	}
 	return c.tx(s, func(tx pgx.Tx) error {
 		js, err := oneJSON(c.ctx, tx, `SELECT w.id, w.name, w.description, w.created_at, w.updated_at,
+			(SELECT max(version) FROM workflow_versions v WHERE v.workflow_id=w.id) AS latest_version,
+			(SELECT max(version) FROM workflow_versions v WHERE v.workflow_id=w.id AND v.status='published') AS published_version,
 			(SELECT coalesce(json_agg(json_build_object('id',v.id,'version',v.version,'status',v.status,'checksum',v.checksum,'created_at',v.created_at,'published_at',v.published_at) ORDER BY v.version DESC), '[]')
 				FROM workflow_versions v WHERE v.workflow_id=w.id) AS versions,
 			(SELECT row_to_json(x) FROM (SELECT v.version, v.status, v.graph FROM workflow_versions v WHERE v.workflow_id=w.id ORDER BY v.version DESC LIMIT 1) x) AS latest

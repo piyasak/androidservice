@@ -253,7 +253,7 @@ onBeforeRouteLeave(() => (dirty.value ? confirm('Discard unsaved changes?') : tr
               <div class="flex gap-1">
                 <input v-model="inp.name" :disabled="!canEdit" aria-label="input name" class="min-w-0 flex-1 font-mono text-xs" @change="touch" />
                 <select v-model="inp.type" :disabled="!canEdit" aria-label="input type" class="w-24 text-xs" @change="touch">
-                  <option>string</option><option>int</option><option>bool</option>
+                  <option>string</option><option>number</option><option>bool</option>
                 </select>
               </div>
               <div class="flex items-center gap-2 text-xs">

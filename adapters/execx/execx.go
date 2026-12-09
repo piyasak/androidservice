@@ -3,10 +3,10 @@ package execx
 
 import (
 	"bytes"
-	"os"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"

@@ -40,10 +40,10 @@ func (d *device) clone() *device {
 
 // Options configure the simulator.
 type Options struct {
-	BootDelay   time.Duration // simulated boot latency
-	StatePath   string        // optional JSON file so devices survive worker restarts
-	CapacityMB  int           // simulated schedulable RAM reported to the control plane
-	MaxDevices  int
+	BootDelay  time.Duration // simulated boot latency
+	StatePath  string        // optional JSON file so devices survive worker restarts
+	CapacityMB int           // simulated schedulable RAM reported to the control plane
+	MaxDevices int
 }
 
 // Adapter is the mock runtime.
@@ -98,9 +98,9 @@ func (a *Adapter) Engine() string { return adapters.EngineMock }
 func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 	return adapters.Capabilities{
 		Engine: adapters.EngineMock, Supported: true, Simulated: true,
-		Reasons:  []string{"simulated runtime: no Android OS is executed"},
-		ABIs:     []string{"x86_64", "arm64-v8a"},
-		MaxCPU:   16, MaxRAMMB: 16384, MaxWidth: 2160, MaxHeight: 3840,
+		Reasons: []string{"simulated runtime: no Android OS is executed"},
+		ABIs:    []string{"x86_64", "arm64-v8a"},
+		MaxCPU:  16, MaxRAMMB: 16384, MaxWidth: 2160, MaxHeight: 3840,
 		Snapshot: true, StreamJPEG: true, WebRTC: false, UITree: true, ImageMatch: false,
 		AndroidVers: []string{"12", "13", "14", "15"},
 	}

@@ -150,7 +150,7 @@ func (s *Server) metricsSummary(c *rc) error {
 			(SELECT count(*) FROM devices WHERE tenant_id=$1 AND deleted_at IS NULL AND engine<>'mock') AS real_devices,
 			(SELECT coalesce(json_object_agg(status, n), '{}') FROM (SELECT status, count(*) n FROM workers WHERE tenant_id=$1 GROUP BY status) x) AS workers_by_status,
 			(SELECT coalesce(json_object_agg(status, n), '{}') FROM (SELECT status, count(*) n FROM runs WHERE tenant_id=$1 AND created_at > now()-interval '24 hours' GROUP BY status) x) AS runs_24h,
-			(SELECT coalesce(json_object_agg(status, n), '{}') FROM (SELECT status, count(*) n FROM run_devices rd JOIN runs r ON r.id=rd.run_id WHERE rd.tenant_id=$1 AND r.created_at > now()-interval '24 hours' GROUP BY rd.status) x) AS run_devices_24h,
+			(SELECT coalesce(json_object_agg(status, n), '{}') FROM (SELECT rd.status, count(*) n FROM run_devices rd JOIN runs r ON r.id=rd.run_id WHERE rd.tenant_id=$1 AND r.created_at > now()-interval '24 hours' GROUP BY rd.status) x) AS run_devices_24h,
 			(SELECT count(*) FROM alerts WHERE tenant_id=$1 AND status='open') AS open_alerts,
 			(SELECT json_build_object('samples', count(*), 'p50_s', percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at-created_at)),
 				'p95_s', percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at-created_at)),

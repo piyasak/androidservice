@@ -48,8 +48,8 @@ function toggle(id: string) {
 
 function coerce(i: GraphInput, v: string): unknown {
   if (v === '') return undefined
-  if (i.type === 'int' || i.type === 'number') return Number(v)
-  if (i.type === 'bool' || i.type === 'boolean') return v === 'true'
+  if (i.type === 'number') return Number(v)
+  if (i.type === 'bool') return v === 'true'
   return v
 }
 

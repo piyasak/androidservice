@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/piyasak/androidservice/adapters"
+	"github.com/piyasak/androidservice/adapters/adb"
 	"github.com/piyasak/androidservice/adapters/avd"
 	"github.com/piyasak/androidservice/adapters/cuttlefish"
-	"github.com/piyasak/androidservice/adapters/adb"
 	"github.com/piyasak/androidservice/adapters/mock"
 	"github.com/piyasak/androidservice/adapters/redroid"
 	"github.com/piyasak/androidservice/services/worker/agent"

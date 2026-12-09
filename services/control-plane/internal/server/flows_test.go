@@ -468,3 +468,52 @@ func TestSchedulerFiresOnceAndRejectsDuplicates(t *testing.T) {
 	}
 	e.waitRun(admin, runs[0]["id"].(string), "succeeded")
 }
+
+// TestReadEndpointsSweep calls every list/read endpoint for every role after real activity,
+// so SQL errors in rarely exercised queries surface as test failures (not 500s in the UI).
+func TestReadEndpointsSweep(t *testing.T) {
+	e := newEnv(t)
+	e.startWorker(admin, "w-sweep", nil)
+	e.workerOnline(admin, 1)
+	d := e.createDevice(admin, "sweep-a", true, map[string]string{"pool": "sweep"})
+	e.waitState(admin, d, "running")
+	e.installSynthetic(admin, d)
+	wf := e.seededWorkflow(admin)
+	runID := e.req(202, operator, "POST", "/api/v1/runs", map[string]any{"workflow_id": wf, "target": map[string]any{"device_ids": []string{d}}})["run_id"].(string)
+	e.waitRun(operator, runID, "succeeded")
+	e.req(201, admin, "POST", "/api/v1/schedules", map[string]any{"name": "sweep", "workflow_id": wf, "cron": "*/5 * * * *", "timezone": "Europe/Berlin", "target": map[string]any{"labels": map[string]string{"pool": "sweep"}}})
+	if err := e.s.recordUsage(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var opID string
+	_ = e.db.System(context.Background(), func(tx pgxTx) error {
+		return tx.QueryRow(context.Background(), `SELECT id::text FROM operations LIMIT 1`).Scan(&opID)
+	})
+	paths := []string{"/api/v1/me", "/api/v1/workers", "/api/v1/capabilities", "/api/v1/profiles", "/api/v1/images", "/api/v1/apps", "/api/v1/integrations",
+		"/api/v1/secrets", "/api/v1/devices", "/api/v1/devices?state=running&label=pool=sweep&q=sweep", "/api/v1/devices/" + d, "/api/v1/devices/" + d + "/apps",
+		"/api/v1/snapshots", "/api/v1/operations", "/api/v1/operations/" + opID, "/api/v1/ai/proposals", "/api/v1/workflows", "/api/v1/workflows/node-types",
+		"/api/v1/workflows/" + wf, "/api/v1/workflows/" + wf + "/versions/1", "/api/v1/runs", "/api/v1/runs?workflow_id=" + wf, "/api/v1/runs/" + runID,
+		"/api/v1/schedules", "/api/v1/metrics/summary", "/api/v1/alerts", "/api/v1/alerts?status=open", "/api/v1/usage", "/api/v1/entitlements",
+		"/api/v1/users", "/api/v1/settings"}
+	for _, user := range []string{"owner@demo.local", admin, operator, viewer, auditor} {
+		for _, p := range paths {
+			if code, out := e.call(user, "GET", p, nil); code != 200 {
+				t.Errorf("GET %s as %s: %d %v", p, user, code, out)
+			}
+		}
+		want := 403
+		if user == auditor || user == admin || user == "owner@demo.local" {
+			want = 200
+		}
+		if code, _ := e.call(user, "GET", "/api/v1/audit?action=device.&outcome=success", nil); code != want {
+			t.Errorf("audit as %s: %d, want %d", user, code, want)
+		}
+	}
+	if w := e.req(200, viewer, "GET", "/api/v1/workflows/"+wf, nil); w["published_version"] != float64(1) || w["latest_version"] != float64(1) {
+		t.Fatalf("workflow detail versions: %v / %v", w["published_version"], w["latest_version"])
+	}
+	sum := e.req(200, viewer, "GET", "/api/v1/metrics/summary", nil)
+	if sum["mock_devices"].(float64) != 1 {
+		t.Fatalf("summary: %v", sum)
+	}
+}

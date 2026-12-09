@@ -19,14 +19,14 @@ const maxStreams = 16
 
 // link is the worker's outbound data-plane websocket (live view, remote input, recorder, cancellation).
 type link struct {
-	a       *Agent
-	mu      sync.Mutex
-	conn    *websocket.Conn
-	wmu     sync.Mutex
-	streams map[string]*streamSess
-	pwFocus map[string]bool // device -> last tapped element was a password field
+	a         *Agent
+	mu        sync.Mutex
+	conn      *websocket.Conn
+	wmu       sync.Mutex
+	streams   map[string]*streamSess
+	pwFocus   map[string]bool // device -> last tapped element was a password field
 	Connected chan struct{}
-	once    sync.Once
+	once      sync.Once
 }
 
 type streamSess struct {

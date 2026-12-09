@@ -32,12 +32,22 @@ watch(
       profiles.value = p.items
       images.value = i.items
       profileId.value ||= p.items[0]?.id ?? ''
-      imageId.value ||= i.items.find((x) => x.approved)?.id ?? ''
+      pickCompatibleImage()
     } catch (e) {
       error.value = e
     }
   },
 )
+
+// Keep the selected image compatible with the profile's ABI (prefer the mock engine for demos).
+function pickCompatibleImage() {
+  const abi = profiles.value.find((p) => p.id === profileId.value)?.abi
+  const current = images.value.find((i) => i.id === imageId.value)
+  if (current && current.approved && current.abi === abi) return
+  const candidates = images.value.filter((i) => i.approved && i.abi === abi)
+  imageId.value = (candidates.find((i) => i.engine !== 'mock') ?? candidates[0])?.id ?? images.value.find((i) => i.approved)?.id ?? ''
+}
+watch(profileId, () => pickCompatibleImage())
 
 const selectedImage = computed(() => images.value.find((i) => i.id === imageId.value))
 const selectedProfile = computed(() => profiles.value.find((p) => p.id === profileId.value))

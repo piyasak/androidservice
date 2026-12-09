@@ -26,7 +26,9 @@ type APIError struct {
 	Msg    string
 }
 
-func (e *APIError) Error() string { return fmt.Sprintf("control plane %d %s: %s", e.Status, e.Code, e.Msg) }
+func (e *APIError) Error() string {
+	return fmt.Sprintf("control plane %d %s: %s", e.Status, e.Code, e.Msg)
+}
 
 // ErrUnauthorized means the credential is invalid/expired/revoked.
 var ErrUnauthorized = errors.New("worker credential rejected")

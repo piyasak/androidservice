@@ -22,11 +22,11 @@ import (
 
 // Options configure the adapter.
 type Options struct {
-	DataDir   string
-	Runner    *execx.Runner // tests inject fake docker/adb
-	BootWait  time.Duration
-	ProcRoot  string // "/proc" (tests override)
-	DevRoot   string // "/dev"
+	DataDir  string
+	Runner   *execx.Runner // tests inject fake docker/adb
+	BootWait time.Duration
+	ProcRoot string // "/proc" (tests override)
+	DevRoot  string // "/dev"
 }
 
 // Adapter implements adapters.Runtime with Docker + ADB.

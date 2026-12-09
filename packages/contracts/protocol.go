@@ -33,7 +33,7 @@ type Resources struct {
 	MemAvailableMB   int     `json:"mem_available_mb"`
 	DiskFreeMB       int     `json:"disk_free_mb"`
 	SchedulableMemMB int     `json:"schedulable_mem_mb"` // after reserve (20% default) or simulated capacity
-	Simulated        bool    `json:"simulated"`           // true when only the mock engine is enabled
+	Simulated        bool    `json:"simulated"`          // true when only the mock engine is enabled
 	ReservePct       int     `json:"reserve_pct"`
 }
 
