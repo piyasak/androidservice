@@ -1,0 +1,121 @@
+# DroidFleet AI — single-host stack (control plane, PostgreSQL, NATS JetStream, one mock worker).
+#   cp .env.example .env   # or: make env   — then set POSTGRES_PASSWORD / DATABASE_URL consistently
+#   docker compose -f infra/compose/docker-compose.yml --env-file .env up -d --build
+# Everything binds to 127.0.0.1 by default. Put a TLS reverse proxy in front for remote access.
+name: droidfleet
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: droidfleet
+      POSTGRES_USER: droidfleet_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      DF_APP_PASSWORD: ${DF_APP_PASSWORD:?set DF_APP_PASSWORD in .env}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U droidfleet_admin -d droidfleet"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  nats:
+    image: nats:2.10-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes:
+      - nats-data:/data
+    restart: unless-stopped
+
+  controlplane:
+    build:
+      context: ../..
+      dockerfile: infra/docker/controlplane.Dockerfile
+      secrets: [extra_ca]
+    image: droidfleet/controlplane:local
+    depends_on:
+      postgres: { condition: service_healthy }
+      nats: { condition: service_started }
+    environment:
+      DATABASE_URL: postgres://droidfleet:${DF_APP_PASSWORD}@postgres:5432/droidfleet?sslmode=disable
+      NATS_URL: nats://nats:4222
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8080}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      SECRETS_KEY: ${SECRETS_KEY:?set SECRETS_KEY}
+      AUTH_MODE: ${AUTH_MODE:-local}
+      SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:-}
+      ENTITLEMENT_PUBLIC_KEYS: ${ENTITLEMENT_PUBLIC_KEYS:-}
+      SEED_DEMO: ${SEED_DEMO:-true}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      DEV_ENROLL_TOKEN_FILE: /shared/enroll-token
+      VISION_URL: ${VISION_URL:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+    volumes:
+      - cp-data:/data
+      - shared:/shared
+    ports:
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped
+
+  worker-mock:
+    build:
+      context: ../..
+      dockerfile: infra/docker/worker.Dockerfile
+      secrets: [extra_ca]
+    image: droidfleet/worker:local
+    depends_on:
+      controlplane: { condition: service_healthy }
+    environment:
+      CONTROL_PLANE_URL: http://controlplane:8080
+      WORKER_NAME: compose-mock-worker
+      ENROLL_TOKEN_FILE: /shared/enroll-token
+      ENGINES: mock
+      MOCK_MAX_DEVICES: ${MOCK_MAX_DEVICES:-200}
+    volumes:
+      - worker-data:/data
+      - shared:/shared:ro
+    restart: unless-stopped
+
+  vision:
+    profiles: ["ai"]
+    build:
+      context: ../../services/vision
+      secrets: [extra_ca]
+    image: droidfleet/vision:local
+    # Set VISION_URL=http://vision:8000 in .env and enable AI in tenant Settings to use it.
+    restart: unless-stopped
+
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana:12.1.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me}
+    volumes:
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+
+# Optional CA bundle for builds behind a TLS-intercepting proxy (empty by default).
+secrets:
+  extra_ca:
+    file: ${EXTRA_CA_FILE:-/dev/null}
+
+volumes:
+  pg-data:
+  nats-data:
+  cp-data:
+  worker-data:
+  shared:

@@ -1,0 +1,13 @@
+# Prometheus scrape config for DroidFleet AI (used by the "monitoring" Compose profile).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+rule_files:
+  - /etc/prometheus/alerts.yml
+scrape_configs:
+  - job_name: droidfleet-controlplane
+    metrics_path: /metrics
+    # If METRICS_TOKEN is set on the control plane, configure:
+    # authorization: { type: Bearer, credentials_file: /etc/prometheus/metrics-token }
+    static_configs:
+      - targets: ["controlplane:8080"]

@@ -15,3 +15,4 @@ tests/load/results/*.json
 !tests/load/results/.gitkeep
 tests/e2e/node_modules/
 tests/e2e/test-results/
+services/vision/.venv/
