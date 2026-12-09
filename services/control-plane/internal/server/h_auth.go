@@ -30,6 +30,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, errf(400, "auth_mode", "password login disabled; sign in with Supabase"))
 		return
 	}
+	if !s.logins.Allow(r, req.Email) {
+		w.Header().Set("Retry-After", "10")
+		writeErr(w, r, errf(429, "rate_limited", "too many login attempts; try again later"))
+		return
+	}
 	var id, email, hash string
 	var disabled bool
 	err := s.db.Pool.QueryRow(r.Context(), `SELECT id::text, email, coalesce(password_hash,''), disabled FROM users WHERE lower(email)=lower($1)`,

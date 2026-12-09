@@ -427,6 +427,40 @@ func TestStreamingViewAndControl(t *testing.T) {
 			ack = true
 		}
 	}
+	// A burst far above the per-connection input budget is throttled, not forwarded.
+	for i := 0; i < 120; i++ {
+		_ = c2.Write(ctx, websocket.MessageText, []byte(`{"type":"input","event":{"type":"tap","x":5,"y":5}}`))
+	}
+	for limited := false; !limited; {
+		_, b, err := c2.Read(ctx)
+		if err != nil {
+			t.Fatalf("expected a rate-limited input error: %v", err)
+		}
+		limited = strings.Contains(string(b), "rate limited")
+	}
+}
+
+func TestLoginIsRateLimited(t *testing.T) {
+	e := newEnv(t)
+	got429 := false
+	for i := 0; i < 15 && !got429; i++ {
+		code, out := e.call("", "POST", "/api/v1/auth/login", map[string]any{"email": "nobody@example.invalid", "password": "wrong-password"})
+		switch code {
+		case 401:
+		case 429:
+			got429 = true
+			if errCode(out) != "rate_limited" {
+				t.Fatalf("429 body: %v", out)
+			}
+		default:
+			t.Fatalf("unexpected %d %v", code, out)
+		}
+	}
+	if !got429 {
+		t.Fatal("15 failed logins for one account were never throttled")
+	}
+	// Other accounts from the same client are still served (per-IP budget is larger).
+	e.req(200, "", "POST", "/api/v1/auth/login", map[string]any{"email": viewer, "password": "demo-password-123"})
 }
 
 func TestSchedulerFiresOnceAndRejectsDuplicates(t *testing.T) {

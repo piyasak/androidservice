@@ -15,6 +15,7 @@ import (
 	"github.com/piyasak/androidservice/adapters"
 	"github.com/piyasak/androidservice/packages/contracts"
 	"github.com/piyasak/androidservice/services/control-plane/internal/auth"
+	"golang.org/x/time/rate"
 )
 
 // Stream messages on the bus are prefixed: 't' = JSON text, 'b' = binary frame ([2-byte hdr len][hdr JSON][image]).
@@ -245,6 +246,9 @@ func (s *Server) streamWS(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
+	// Control input is bounded per connection: humans do not need more, and it caps the load a
+	// single session can put on a worker and device.
+	inputs := rate.NewLimiter(rate.Limit(20), 40)
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
@@ -258,6 +262,11 @@ func (s *Server) streamWS(w http.ResponseWriter, r *http.Request) {
 		case "input":
 			if t.Scope != "control" {
 				e, _ := json.Marshal(map[string]any{"type": "input.error", "error": "view-only session"})
+				_ = conn.Write(ctx, websocket.MessageText, e)
+				continue
+			}
+			if !inputs.Allow() {
+				e, _ := json.Marshal(map[string]any{"type": "input.error", "error": "rate limited"})
 				_ = conn.Write(ctx, websocket.MessageText, e)
 				continue
 			}

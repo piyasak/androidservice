@@ -31,6 +31,7 @@ const Version = "0.5.0"
 
 // Server is the control plane.
 type Server struct {
+	logins   *loginLimiter
 	cfg      *config.Config
 	db       *dbx.DB
 	bus      bus.Bus
@@ -72,6 +73,7 @@ func New(cfg *config.Config, db *dbx.DB, b bus.Bus) (*Server, error) {
 		metrics: newMetrics(),
 		waiters: map[string]chan struct{}{},
 		now:     time.Now,
+		logins:  newLoginLimiter(),
 	}
 	s.http = guardedClient(cfg.AllowPrivateHTTP)
 	return s, nil
