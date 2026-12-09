@@ -1,0 +1,247 @@
+// Package adbx implements device I/O over ADB for real adapters. Every argument is validated because
+// `adb shell` joins arguments into a command line interpreted by the device's shell.
+package adbx
+
+import (
+	"bytes"
+	"context"
+	"encoding/xml"
+	"fmt"
+	"image"
+	_ "image/png" // decode screencap dimensions
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/piyasak/androidservice/adapters"
+	"github.com/piyasak/androidservice/adapters/execx"
+)
+
+// ADB wraps the adb binary for one serial.
+type ADB struct {
+	R      *execx.Runner
+	Serial string
+}
+
+var (
+	reSerial   = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,64}$`)
+	reSafeText = regexp.MustCompile(`^[a-zA-Z0-9._@,+=-]*$`)
+	keycodes   = map[string]string{"back": "KEYCODE_BACK", "home": "KEYCODE_HOME", "enter": "KEYCODE_ENTER", "recent": "KEYCODE_APP_SWITCH", "del": "KEYCODE_DEL"}
+)
+
+// ValidSerial validates an ADB serial (host:port or device serial).
+func ValidSerial(s string) bool { return reSerial.MatchString(s) }
+
+func (a *ADB) run(ctx context.Context, args ...string) ([]byte, error) {
+	if !ValidSerial(a.Serial) {
+		return nil, adapters.Errf(adapters.CodeInvalid, "adb", "invalid serial")
+	}
+	res, err := a.R.Run(ctx, "adb", append([]string{"-s", a.Serial}, args...)...)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, adapters.Errf(adapters.CodeTimeout, "adb", "deadline exceeded")
+		}
+		return res.Stdout, adapters.Errf(adapters.CodeUnavailable, "adb", "%v", err)
+	}
+	return res.Stdout, nil
+}
+
+// EncodeText converts text for `input text`. Spaces become %s; characters that the remote shell could
+// interpret are rejected explicitly rather than escaped.
+func EncodeText(s string) (string, error) {
+	parts := strings.Split(s, " ")
+	for _, p := range parts {
+		if !reSafeText.MatchString(p) {
+			return "", adapters.Errf(adapters.CodeUnsupported, "input", "text contains characters not supported by adb input (allowed: letters, digits, space and ._@,+=-)")
+		}
+	}
+	return strings.Join(parts, "%s"), nil
+}
+
+// Input sends an input event.
+func (a *ADB) Input(ctx context.Context, ev adapters.InputEvent) error {
+	if err := ev.Validate(); err != nil {
+		return err
+	}
+	var err error
+	switch ev.Type {
+	case "tap":
+		_, err = a.run(ctx, "shell", "input", "tap", strconv.Itoa(ev.X), strconv.Itoa(ev.Y))
+	case "swipe":
+		_, err = a.run(ctx, "shell", "input", "swipe", strconv.Itoa(ev.X), strconv.Itoa(ev.Y), strconv.Itoa(ev.X2), strconv.Itoa(ev.Y2), strconv.Itoa(ev.DurationMS))
+	case "text":
+		t, e := EncodeText(ev.Text)
+		if e != nil {
+			return e
+		}
+		_, err = a.run(ctx, "shell", "input", "text", t)
+	case "key":
+		_, err = a.run(ctx, "shell", "input", "keyevent", keycodes[ev.Key])
+	}
+	return err
+}
+
+// Screenshot captures a PNG via exec-out (binary-safe).
+func (a *ADB) Screenshot(ctx context.Context) (adapters.Frame, error) {
+	b, err := a.run(ctx, "exec-out", "screencap", "-p")
+	if err != nil {
+		return adapters.Frame{}, err
+	}
+	cfg, _, derr := image.DecodeConfig(bytes.NewReader(b))
+	if derr != nil {
+		return adapters.Frame{}, adapters.Errf(adapters.CodeInternal, "screenshot", "invalid PNG from device")
+	}
+	return adapters.Frame{ContentType: "image/png", Data: b, Width: cfg.Width, Height: cfg.Height}, nil
+}
+
+type xmlNode struct {
+	ResourceID  string    `xml:"resource-id,attr"`
+	Text        string    `xml:"text,attr"`
+	ContentDesc string    `xml:"content-desc,attr"`
+	Class       string    `xml:"class,attr"`
+	Bounds      string    `xml:"bounds,attr"`
+	Clickable   string    `xml:"clickable,attr"`
+	Password    string    `xml:"password,attr"`
+	Enabled     string    `xml:"enabled,attr"`
+	Nodes       []xmlNode `xml:"node"`
+}
+
+var reBounds = regexp.MustCompile(`^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$`)
+
+func convert(x xmlNode) adapters.UINode {
+	n := adapters.UINode{ResourceID: x.ResourceID, Text: x.Text, ContentDesc: x.ContentDesc, Class: x.Class,
+		Clickable: x.Clickable == "true", Password: x.Password == "true", Enabled: x.Enabled != "false"}
+	if m := reBounds.FindStringSubmatch(x.Bounds); m != nil {
+		for i := 0; i < 4; i++ {
+			n.Bounds[i], _ = strconv.Atoi(m[i+1])
+		}
+	}
+	for _, c := range x.Nodes {
+		n.Children = append(n.Children, convert(c))
+	}
+	return n
+}
+
+// ParseHierarchy parses `uiautomator dump` XML.
+func ParseHierarchy(b []byte) (adapters.UINode, error) {
+	i := bytes.Index(b, []byte("<?xml"))
+	if i < 0 {
+		i = bytes.Index(b, []byte("<hierarchy"))
+	}
+	if i < 0 {
+		return adapters.UINode{}, adapters.Errf(adapters.CodeInternal, "ui_tree", "no hierarchy in uiautomator output")
+	}
+	b = b[i:]
+	if j := bytes.LastIndex(b, []byte("</hierarchy>")); j >= 0 {
+		b = b[:j+len("</hierarchy>")]
+	}
+	var h struct {
+		Nodes []xmlNode `xml:"node"`
+	}
+	if err := xml.Unmarshal(b, &h); err != nil {
+		return adapters.UINode{}, adapters.Errf(adapters.CodeInternal, "ui_tree", "parse: %v", err)
+	}
+	root := adapters.UINode{Class: "hierarchy", Enabled: true}
+	for _, n := range h.Nodes {
+		root.Children = append(root.Children, convert(n))
+	}
+	return root, nil
+}
+
+// UITree dumps the accessibility hierarchy.
+func (a *ADB) UITree(ctx context.Context) (adapters.UINode, error) {
+	b, err := a.run(ctx, "exec-out", "uiautomator", "dump", "/dev/tty")
+	if err != nil {
+		return adapters.UINode{}, err
+	}
+	return ParseHierarchy(b)
+}
+
+// Install installs a verified local APK.
+func (a *ADB) Install(ctx context.Context, path string) error {
+	if !filepath.IsAbs(path) || strings.ContainsAny(path, " ;&|$`\\\"'") || !strings.HasSuffix(path, ".apk") {
+		return adapters.Errf(adapters.CodeInvalid, "install", "invalid apk path")
+	}
+	out, err := a.run(ctx, "install", "-r", path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Contains(out, []byte("Success")) {
+		return adapters.Errf(adapters.CodeUnavailable, "install", "adb install did not report success")
+	}
+	return nil
+}
+
+// Launch starts the package's launcher activity.
+func (a *ADB) Launch(ctx context.Context, pkg string) error {
+	if err := adapters.ValidPackage("launch", pkg); err != nil {
+		return err
+	}
+	_, err := a.run(ctx, "shell", "monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1")
+	return err
+}
+
+// ForceStop stops a package.
+func (a *ADB) ForceStop(ctx context.Context, pkg string) error {
+	if err := adapters.ValidPackage("stop_app", pkg); err != nil {
+		return err
+	}
+	_, err := a.run(ctx, "shell", "am", "force-stop", pkg)
+	return err
+}
+
+// Booted reports sys.boot_completed.
+func (a *ADB) Booted(ctx context.Context) bool {
+	out, err := a.run(ctx, "shell", "getprop", "sys.boot_completed")
+	return err == nil && strings.TrimSpace(string(out)) == "1"
+}
+
+// WaitBoot polls until boot completes or ctx ends.
+func (a *ADB) WaitBoot(ctx context.Context) error {
+	for {
+		if a.Booted(ctx) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return adapters.Errf(adapters.CodeTimeout, "start", "device did not finish booting before deadline")
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// Connect attaches adb to a loopback TCP endpoint. Non-loopback endpoints are refused (no public ADB).
+func Connect(ctx context.Context, r *execx.Runner, endpoint string) error {
+	host, _, ok := strings.Cut(endpoint, ":")
+	if !ok || host != "127.0.0.1" || !ValidSerial(endpoint) {
+		return adapters.Errf(adapters.CodeInvalid, "connect", "adb endpoints must be on 127.0.0.1")
+	}
+	res, err := r.Run(ctx, "adb", "connect", endpoint)
+	if err != nil {
+		return adapters.Errf(adapters.CodeUnavailable, "connect", "%v", err)
+	}
+	if !bytes.Contains(res.Stdout, []byte("connected")) {
+		return adapters.Errf(adapters.CodeUnavailable, "connect", "adb connect failed: %s", strings.TrimSpace(string(res.Stdout)))
+	}
+	return nil
+}
+
+// Devices lists `adb devices` serial -> state.
+func Devices(ctx context.Context, r *execx.Runner) (map[string]string, error) {
+	res, err := r.Run(ctx, "adb", "devices")
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, line := range strings.Split(string(res.Stdout), "\n")[1:] {
+		f := strings.Fields(line)
+		if len(f) >= 2 && ValidSerial(f[0]) {
+			out[f[0]] = f[1]
+		}
+	}
+	return out, nil
+}
+
+var _ = fmt.Sprintf

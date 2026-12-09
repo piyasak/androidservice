@@ -3,6 +3,7 @@ package execx
 
 import (
 	"bytes"
+	"os"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,9 @@ import (
 	"strings"
 	"time"
 )
+
+// passEnv lists the only parent environment variables forwarded to child processes.
+var passEnv = []string{"HOME", "DOCKER_HOST", "DOCKER_CONFIG", "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_AVD_HOME", "ADB_VENDOR_KEYS", "TMPDIR"}
 
 // MaxOutput caps captured stdout/stderr to protect the worker from runaway output.
 const MaxOutput = 32 << 20
@@ -78,7 +82,12 @@ func (r *Runner) Run(ctx context.Context, name string, args ...string) (Result, 
 	var so, se limitedBuffer
 	so.limit, se.limit = MaxOutput, 1<<20
 	cmd.Stdout, cmd.Stderr = &so, &se
-	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C"}
+	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin", "LANG=C"}
+	for _, k := range passEnv {
+		if v, ok := os.LookupEnv(k); ok {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+	}
 	err := cmd.Run()
 	res := Result{Stdout: so.Bytes(), Stderr: se.Bytes()}
 	if cmd.ProcessState != nil {
