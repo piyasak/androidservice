@@ -517,3 +517,33 @@ func TestReadEndpointsSweep(t *testing.T) {
 		t.Fatalf("summary: %v", sum)
 	}
 }
+
+// Regression: concurrent run-device completions must finalise the run exactly once (found by the
+// load benchmark: a 25-device run stayed "running" with every device succeeded), and a run left
+// non-terminal with all devices terminal must be healed by the dispatcher.
+func TestRunFinalisesUnderConcurrentCompletionAndSelfHeals(t *testing.T) {
+	e := newEnv(t)
+	e.startWorker(admin, "w-race", nil)
+	e.workerOnline(admin, 1)
+	var devs []string
+	for i := 0; i < 4; i++ {
+		devs = append(devs, e.createDevice(admin, fmt.Sprintf("race-%d", i), true, map[string]string{"pool": "race"}))
+	}
+	for _, d := range devs {
+		e.waitState(admin, d, "running")
+		e.installSynthetic(operator, d)
+	}
+	wf := e.seededWorkflow(operator)
+	var last string
+	for i := 0; i < 5; i++ {
+		last = e.req(202, operator, "POST", "/api/v1/runs", map[string]any{"workflow_id": wf, "target": map[string]any{"labels": map[string]string{"pool": "race"}},
+			"concurrency": 4, "inputs": map[string]any{"username": "race"}})["run_id"].(string)
+		if run := e.waitRun(operator, last, "succeeded", "failed", "partial"); run["status"] != "succeeded" {
+			b, _ := json.Marshal(run["devices"])
+			t.Fatalf("run %d: %v %s", i, run["status"], b)
+		}
+	}
+	// Simulate a missed aggregation and expect the dispatcher to finalise the run again.
+	e.sysExec(`UPDATE runs SET status='running', finished_at=NULL WHERE id=$1`, 1, last)
+	e.waitRun(operator, last, "succeeded")
+}

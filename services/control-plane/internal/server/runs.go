@@ -427,6 +427,33 @@ func (s *Server) dispatchRuns(ctx context.Context) error {
 				return err
 			}
 		}
+		// Self-heal: finalise any non-terminal run whose devices are all terminal (defence in depth
+		// should a completion ever fail to aggregate).
+		srows, err := tx.Query(ctx, `SELECT r.id::text FROM runs r WHERE r.status IN ('queued','running','cancelling')
+			AND EXISTS (SELECT 1 FROM run_devices rd WHERE rd.run_id=r.id)
+			AND NOT EXISTS (SELECT 1 FROM run_devices rd WHERE rd.run_id=r.id AND rd.status IN ('pending','queued','running','waiting_approval'))
+			LIMIT 100`)
+		if err != nil {
+			return err
+		}
+		var stuck []string
+		for srows.Next() {
+			var id string
+			if err := srows.Scan(&id); err != nil {
+				srows.Close()
+				return err
+			}
+			stuck = append(stuck, id)
+		}
+		srows.Close()
+		if err := srows.Err(); err != nil {
+			return err
+		}
+		for _, id := range stuck {
+			if err := s.aggregateRun(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }
@@ -435,10 +462,17 @@ func (s *Server) dispatchRuns(ctx context.Context) error {
 func (s *Server) aggregateRun(ctx context.Context, tx pgx.Tx, runID string) error {
 	var total, succ, fail, canc, active int
 	var status, tenant string
-	if err := tx.QueryRow(ctx, `SELECT r.status, r.tenant_id::text, count(rd.*), count(*) FILTER (WHERE rd.status='succeeded'),
-		count(*) FILTER (WHERE rd.status IN ('failed','needs_reconciliation')), count(*) FILTER (WHERE rd.status='cancelled'),
-		count(*) FILTER (WHERE rd.status IN ('pending','queued','running','waiting_approval'))
-		FROM runs r LEFT JOIN run_devices rd ON rd.run_id=r.id WHERE r.id=$1 GROUP BY r.status, r.tenant_id`, runID).Scan(&status, &tenant, &total, &succ, &fail, &canc, &active); err != nil {
+	// Lock the run row first. Concurrent device completions serialise here, and under READ COMMITTED
+	// the count below runs with a fresh snapshot taken after the lock is granted, so it sees every
+	// completion committed before ours. Without the lock, the last two completions could each see
+	// the other as still active and the run would never be finalised.
+	if err := tx.QueryRow(ctx, `SELECT status, tenant_id::text FROM runs WHERE id=$1 FOR UPDATE`, runID).Scan(&status, &tenant); err != nil {
+		return err
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE status='succeeded'),
+		count(*) FILTER (WHERE status IN ('failed','needs_reconciliation')), count(*) FILTER (WHERE status='cancelled'),
+		count(*) FILTER (WHERE status IN ('pending','queued','running','waiting_approval'))
+		FROM run_devices WHERE run_id=$1`, runID).Scan(&total, &succ, &fail, &canc, &active); err != nil {
 		return err
 	}
 	if active > 0 || total == 0 {
