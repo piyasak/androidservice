@@ -1,0 +1,15 @@
+.env
+.dev/
+/bin/
+/data/
+*.log
+node_modules/
+apps/web/dist/
+coverage/
+test-results/
+playwright-report/
+__pycache__/
+.venv/
+.pytest_cache/
+tests/load/results/*.json
+!tests/load/results/.gitkeep
