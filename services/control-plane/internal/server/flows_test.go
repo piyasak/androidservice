@@ -581,3 +581,63 @@ func TestRunFinalisesUnderConcurrentCompletionAndSelfHeals(t *testing.T) {
 	e.sysExec(`UPDATE runs SET status='running', finished_at=NULL WHERE id=$1`, 1, last)
 	e.waitRun(operator, last, "succeeded")
 }
+
+// F11 + F01/F15: snapshots only from clean, stopped templates; clone restores a running device;
+// a drained worker receives no new placements until undrained.
+func TestSnapshotCloneCleanTemplateAndDrain(t *testing.T) {
+	e := newEnv(t)
+	_, wid := e.startWorker(admin, "w-snap", nil)
+	e.workerOnline(admin, 1)
+
+	// A device that used a secret (ran the synthetic login) is not a clean template.
+	dirty := e.createDevice(admin, "snap-dirty", true, map[string]string{"pool": "snap"})
+	e.waitState(admin, dirty, "running")
+	e.installSynthetic(operator, dirty)
+	runID := e.req(202, operator, "POST", "/api/v1/runs", map[string]any{"workflow_id": e.seededWorkflow(operator),
+		"target": map[string]any{"device_ids": []string{dirty}}, "inputs": map[string]any{"username": "snap"}})["run_id"].(string)
+	e.waitRun(operator, runID, "succeeded")
+	e.req(202, admin, "POST", "/api/v1/devices/"+dirty+"/actions", map[string]any{"action": "stop"})
+	e.waitState(admin, dirty, "stopped")
+	if out := e.req(422, admin, "POST", "/api/v1/devices/"+dirty+"/snapshots", map[string]any{"name": "dirty"}); errCode(out) != "not_clean_template" {
+		t.Fatalf("dirty snapshot: %v", out)
+	}
+
+	// A clean device must be stopped first, then snapshots and clones.
+	clean := e.createDevice(admin, "snap-clean", true, nil)
+	e.waitState(admin, clean, "running")
+	e.req(409, admin, "POST", "/api/v1/devices/"+clean+"/snapshots", map[string]any{"name": "too-early"})
+	e.req(202, admin, "POST", "/api/v1/devices/"+clean+"/actions", map[string]any{"action": "stop"})
+	e.waitState(admin, clean, "stopped")
+	e.req(403, operator, "POST", "/api/v1/devices/"+clean+"/snapshots", map[string]any{"name": "golden"})
+	e.req(202, admin, "POST", "/api/v1/devices/"+clean+"/snapshots", map[string]any{"name": "golden"})
+	var snapID string
+	eventually(t, 10*time.Second, "snapshot ready", func() bool {
+		for _, s := range items(e.req(200, viewer, "GET", "/api/v1/snapshots", nil)) {
+			if s["name"] == "golden" && s["status"] == "ready" {
+				snapID = s["id"].(string)
+				return true
+			}
+		}
+		return false
+	})
+	clone := e.req(202, admin, "POST", "/api/v1/devices/clone", map[string]any{"snapshot_id": snapID, "name": "snap-clone", "labels": map[string]string{"from": "golden"}})
+	cloneID, _ := clone["device_id"].(string)
+	if cloneID == "" || clone["operation_id"] == nil {
+		t.Fatalf("clone response: %v", clone)
+	}
+	e.waitState(admin, cloneID, "stopped") // restored from the template, not started
+	e.req(202, operator, "POST", "/api/v1/devices/"+cloneID+"/actions", map[string]any{"action": "start"})
+	e.waitState(admin, cloneID, "running")
+	if code, _ := e.call(acmeOwner, "POST", "/api/v1/devices/clone", map[string]any{"snapshot_id": snapID, "name": "steal"}); code != 404 {
+		t.Fatalf("cross-tenant clone: %d", code)
+	}
+
+	// Drain: no new placements; undrain restores them.
+	e.req(403, operator, "POST", "/api/v1/workers/"+wid+"/drain", map[string]any{"draining": true})
+	e.req(200, admin, "POST", "/api/v1/workers/"+wid+"/drain", map[string]any{"draining": true})
+	if out := e.createDeviceExpect(admin, "while-draining", false, nil, 422); errCode(out) != "unsupported_or_no_capacity" {
+		t.Fatalf("placement on drained worker: %v", out)
+	}
+	e.req(200, admin, "POST", "/api/v1/workers/"+wid+"/drain", map[string]any{"draining": false})
+	e.createDevice(admin, "after-undrain", false, nil)
+}

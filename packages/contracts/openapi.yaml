@@ -187,7 +187,9 @@ paths:
       x-permission: device.manage
       summary: "Create a device from a snapshot"
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [snapshot_id, name], properties: {snapshot_id: {type: string, format: uuid}, name: {type: string}, labels: {$ref: '#/components/schemas/Labels'}}}}}}
-      responses: {'202': {$ref: '#/components/responses/Object'}}
+      responses:
+        '202': {description: accepted, content: {application/json: {schema: {type: object, properties: {device_id: {type: string, format: uuid}, operation_id: {type: string, format: uuid}}}}}}
+        '409': {description: snapshot_not_ready, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
   /api/v1/devices/{id}:
     get: {tags: [devices], x-permission: read, parameters: [{$ref: '#/components/parameters/id'}], responses: {'200': {description: "device", content: {application/json: {schema: {$ref: '#/components/schemas/Device'}}}}, '404': {$ref: '#/components/responses/Error'}}}
     patch:
