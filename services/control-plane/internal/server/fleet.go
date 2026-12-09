@@ -104,12 +104,12 @@ func (s *Server) getDevice(c *rc) error {
 }
 
 type placementWorker struct {
-	ID, Name   string
-	Resources  contracts.Resources
-	Caps       adapters.Capabilities
-	AllocMB    int
-	Reasons    []string
-	FreeMB     int
+	ID, Name  string
+	Resources contracts.Resources
+	Caps      adapters.Capabilities
+	AllocMB   int
+	Reasons   []string
+	FreeMB    int
 }
 
 // place chooses a worker by measured capacity (PRD §3 capacity admission). Caller holds row locks.

@@ -18,14 +18,14 @@ import (
 
 // Proposal is one AI-proposed action. Only these action types are accepted (schema validation, PRD F13).
 type Proposal struct {
-	Action     string             `json:"action"` // tap, type_text, key, swipe, wait
-	Selector   map[string]any     `json:"selector,omitempty"`
-	Text       string             `json:"text,omitempty"`
-	Key        string             `json:"key,omitempty"`
-	Rationale  string             `json:"rationale"`
-	Confidence float64            `json:"confidence"`
-	Sensitive  bool               `json:"sensitive"`
-	Policy     string             `json:"policy"` // auto_allowed, requires_approval, blocked
+	Action     string               `json:"action"` // tap, type_text, key, swipe, wait
+	Selector   map[string]any       `json:"selector,omitempty"`
+	Text       string               `json:"text,omitempty"`
+	Key        string               `json:"key,omitempty"`
+	Rationale  string               `json:"rationale"`
+	Confidence float64              `json:"confidence"`
+	Sensitive  bool                 `json:"sensitive"`
+	Policy     string               `json:"policy"` // auto_allowed, requires_approval, blocked
 	Event      *adapters.InputEvent `json:"event,omitempty"`
 }
 

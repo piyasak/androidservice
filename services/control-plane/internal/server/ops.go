@@ -312,7 +312,9 @@ func (s *Server) applyOpEffects(ctx context.Context, tx pgx.Tx, o opRow, req con
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO device_apps(tenant_id, device_id, app_id, status, error) VALUES ($1,$2,$3,$4,$5)
 			ON CONFLICT (device_id, app_id) DO UPDATE SET status=EXCLUDED.status, error=EXCLUDED.error, updated_at=now()`, o.TenantID, dev, p.AppID, st, trunc(errMsg, 500))
-		evs = append(evs, func() { s.publishEvent(o.TenantID, "device.updated", dev, map[string]any{"app": p.PackageName, "status": st}) })
+		evs = append(evs, func() {
+			s.publishEvent(o.TenantID, "device.updated", dev, map[string]any{"app": p.PackageName, "status": st})
+		})
 		return evs, err
 	case contracts.OpSnapshot:
 		var p struct {

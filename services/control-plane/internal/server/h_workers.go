@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -372,6 +373,9 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request, wc workerCtx) err
 	if wait < 0 || wait > 25 {
 		wait = 20
 	}
+	// Consume the (empty) body so net/http starts its background read and cancels
+	// r.Context() promptly when the worker disconnects during the long poll.
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 4096))
 	ch, _ := s.waiter(wc.ID)
 	deadline := time.Now().Add(time.Duration(wait) * time.Second)
 	for {

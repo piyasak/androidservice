@@ -117,7 +117,7 @@ var reSecretName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 
 var next = []string{"next"}
 
-// Specs is the node catalogue. Keep in sync with apps/web/src/lib/workflow-nodes.ts.
+// specs is the node catalogue; editors fetch it via NodeSpecs (GET /api/v1/workflows/node-types).
 var specs = map[string]nodeSpec{
 	"trigger_manual":   {labels: next, idempotent: true, trigger: true},
 	"trigger_schedule": {labels: next, idempotent: true, trigger: true},
@@ -608,4 +608,42 @@ func Render(s string, inputs map[string]any) string {
 		}
 		return ""
 	})
+}
+
+// ParamSpec describes one node parameter for editors.
+type ParamSpec struct {
+	Name          string   `json:"name"`
+	Kind          string   `json:"kind"` // string, int, bool, selector, enum
+	Required      bool     `json:"required"`
+	Min           int      `json:"min,omitempty"`
+	Max           int      `json:"max,omitempty"`
+	Enum          []string `json:"enum,omitempty"`
+	MaxLen        int      `json:"max_len,omitempty"`
+	AllowTemplate bool     `json:"allow_template,omitempty"`
+}
+
+// NodeSpec describes one node type for editors (the server remains the validator).
+type NodeSpec struct {
+	Type       string      `json:"type"`
+	Labels     []string    `json:"labels"`
+	Idempotent bool        `json:"idempotent"`
+	Trigger    bool        `json:"trigger"`
+	Params     []ParamSpec `json:"params"`
+}
+
+var kindNames = map[kind]string{kString: "string", kInt: "int", kBool: "bool", kSelector: "selector", kEnum: "enum"}
+
+// NodeSpecs returns the full catalogue sorted by type.
+func NodeSpecs() []NodeSpec {
+	out := make([]NodeSpec, 0, len(specs))
+	for _, name := range NodeTypes() {
+		sp := specs[name]
+		ns := NodeSpec{Type: name, Labels: sp.labels, Idempotent: sp.idempotent, Trigger: sp.trigger, Params: []ParamSpec{}}
+		for _, p := range sp.params {
+			ns.Params = append(ns.Params, ParamSpec{Name: p.name, Kind: kindNames[p.k], Required: p.required, Min: p.min, Max: p.max,
+				Enum: p.enum, MaxLen: p.maxLen, AllowTemplate: p.allowTpl})
+		}
+		out = append(out, ns)
+	}
+	return out
 }

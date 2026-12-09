@@ -47,9 +47,9 @@ type Server struct {
 	streamMu sync.Mutex
 	streams  int
 
-	stop   context.CancelFunc
-	wg     sync.WaitGroup
-	now    func() time.Time
+	stop context.CancelFunc
+	wg   sync.WaitGroup
+	now  func() time.Time
 }
 
 // New wires dependencies.
@@ -155,7 +155,9 @@ func (s *Server) waiter(workerID string) (chan struct{}, func()) {
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(s.requestIDMW, s.recoverMW, s.securityHeadersMW, s.corsMW, s.metricsMW)
-	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]any{"status": "ok", "version": Version}) })
+	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"status": "ok", "version": Version})
+	})
 	r.Get("/readyz", s.readyz)
 	r.Handle("/metrics", s.metricsHandler())
 	r.Route("/api/v1", func(r chi.Router) {

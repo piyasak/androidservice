@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Server) nodeTypes(c *rc) error {
-	return c.json(200, map[string]any{"items": workflow.NodeTypes(), "limits": map[string]int{
+	return c.json(200, map[string]any{"items": workflow.NodeSpecs(), "limits": map[string]int{
 		"max_nodes": workflow.MaxNodes, "max_loop_iterations": workflow.MaxLoopIterations, "max_delay_ms": workflow.MaxDelayMS,
 		"max_retry_attempts": workflow.MaxRetryAttempts, "max_step_budget": workflow.MaxStepBudget}})
 }
@@ -274,9 +274,9 @@ func (s *Server) archiveWorkflow(c *rc) error {
 // workflowFromRecording converts recorded steps (already redacted by the worker) into a draft workflow.
 func (s *Server) workflowFromRecording(c *rc) error {
 	var req struct {
-		Name        string                   `json:"name"`
-		Package     string                   `json:"package"`
-		Steps       []contracts.RecordedStep `json:"steps"`
+		Name    string                   `json:"name"`
+		Package string                   `json:"package"`
+		Steps   []contracts.RecordedStep `json:"steps"`
 	}
 	if err := decode(c.r, &req); err != nil {
 		return err

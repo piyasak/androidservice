@@ -127,3 +127,20 @@ func TestIdempotency(t *testing.T) {
 		t.Fatal("idempotency table wrong")
 	}
 }
+
+func TestNodeSpecsCoverCatalogue(t *testing.T) {
+	ns := NodeSpecs()
+	if len(ns) != len(NodeTypes()) {
+		t.Fatalf("NodeSpecs has %d entries, NodeTypes %d", len(ns), len(NodeTypes()))
+	}
+	for _, s := range ns {
+		if len(s.Labels) == 0 {
+			t.Fatalf("%s has no edge labels", s.Type)
+		}
+		for _, p := range s.Params {
+			if p.Kind == "" {
+				t.Fatalf("%s.%s has no kind", s.Type, p.Name)
+			}
+		}
+	}
+}
