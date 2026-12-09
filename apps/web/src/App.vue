@@ -1,0 +1,99 @@
+<script setup lang="ts">
+import { computed, watch } from 'vue'
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import { useSession } from '@/stores/session'
+import { startEvents, stopEvents } from '@/composables/events'
+import Toasts from '@/components/ui/Toasts.vue'
+
+const s = useSession()
+const route = useRoute()
+const router = useRouter()
+
+const nav = [
+  { to: '/', label: 'Overview', icon: '◎' },
+  { to: '/devices', label: 'Devices', icon: '▯' },
+  { to: '/workers', label: 'Workers', icon: '⚙' },
+  { to: '/workflows', label: 'Workflows', icon: '⇄' },
+  { to: '/runs', label: 'Runs', icon: '▶' },
+  { to: '/schedules', label: 'Schedules', icon: '⏱' },
+  { to: '/catalog', label: 'Catalog', icon: '☰' },
+  { to: '/alerts', label: 'Alerts', icon: '!' },
+  { to: '/audit', label: 'Audit log', icon: '✎', perm: 'audit.read' },
+  { to: '/usage', label: 'Usage & plan', icon: '%' },
+  { to: '/settings', label: 'Settings', icon: '⚑' },
+]
+const visibleNav = computed(() => nav.filter((n) => !n.perm || s.can(n.perm)))
+const shell = computed(() => !route.meta.public)
+
+watch(
+  () => [s.token, s.tenantId] as const,
+  ([token]) => {
+    stopEvents()
+    if (token) startEvents()
+  },
+  { immediate: true },
+)
+
+function switchTenant(e: Event) {
+  s.selectTenant((e.target as HTMLSelectElement).value)
+  router.push('/').then(() => location.reload())
+}
+
+function logout() {
+  s.logout()
+  router.push('/login')
+}
+
+function isActive(to: string): boolean {
+  return to === '/' ? route.path === '/' : route.path.startsWith(to)
+}
+</script>
+
+<template>
+  <div v-if="shell && s.me" class="flex min-h-screen">
+    <aside class="sticky top-0 hidden h-screen w-56 shrink-0 flex-col border-r border-line bg-panel md:flex">
+      <div class="flex items-center gap-2 px-4 py-4">
+        <img src="/favicon.svg" alt="" class="size-7" />
+        <div>
+          <div class="text-sm font-semibold leading-tight">DroidFleet AI</div>
+          <div class="text-[11px] text-muted">Android device fleet</div>
+        </div>
+      </div>
+      <nav class="flex-1 space-y-0.5 px-2" aria-label="Main">
+        <RouterLink
+          v-for="n in visibleNav"
+          :key="n.to"
+          :to="n.to"
+          class="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm"
+          :class="isActive(n.to) ? 'bg-brand/10 font-medium text-brand' : 'text-fg hover:bg-surface'"
+        >
+          <span class="w-4 text-center text-muted" aria-hidden="true">{{ n.icon }}</span>{{ n.label }}
+        </RouterLink>
+      </nav>
+      <div class="space-y-2 border-t border-line p-3 text-xs">
+        <label for="tenant" class="sr-only">Tenant</label>
+        <select id="tenant" class="w-full" :value="s.tenantId ?? ''" @change="switchTenant">
+          <option v-for="m in s.me.memberships" :key="m.id" :value="m.id">{{ m.name }}</option>
+        </select>
+        <div class="flex items-center justify-between text-muted">
+          <span class="truncate" :title="s.me.user.email">{{ s.me.user.email }}</span>
+          <span class="rounded bg-surface px-1.5 py-0.5 font-medium">{{ s.role }}</span>
+        </div>
+        <button class="w-full rounded-md border border-line px-2 py-1 hover:bg-surface" @click="logout">Sign out</button>
+      </div>
+    </aside>
+    <div class="min-w-0 flex-1">
+      <div v-if="s.tenant?.is_demo" class="border-b border-fuchsia-500/30 bg-fuchsia-500/10 px-4 py-1.5 text-xs text-fuchsia-700 dark:text-fuchsia-300">
+        Demo tenant with synthetic data. Mock devices are simulated and are marked <b>MOCK</b> everywhere.
+      </div>
+      <nav class="flex gap-1 overflow-x-auto border-b border-line bg-panel px-2 py-2 md:hidden" aria-label="Main (mobile)">
+        <RouterLink v-for="n in visibleNav" :key="n.to" :to="n.to" class="whitespace-nowrap rounded px-2 py-1 text-xs" :class="isActive(n.to) ? 'bg-brand/10 text-brand' : ''">{{
+          n.label
+        }}</RouterLink>
+      </nav>
+      <main class="mx-auto max-w-7xl p-4 md:p-6"><RouterView /></main>
+    </div>
+  </div>
+  <RouterView v-else-if="!shell" />
+  <Toasts />
+</template>
