@@ -119,7 +119,7 @@ completions. It is fixed in 527ee12, with a regression test that fails 3/3 witho
 | R7 | Restore drill did not boot a control plane on the restored DB | Ops | Full drill on staging |
 | R8 | Image and app licensing: no GMS assumed; approval gate exists | Legal | Review each image before approval |
 | R9 | No payment provider; no billing claims | Business | Only with explicit approval |
-| D1 | Desktop direction (ADR 0006) not yet decided | Decision | Owner reviews the ADR and fills in the §9 gate conditions; Phase 1 starts only after acceptance. A desktop host with HVF/WHPX would also give the first real-Android evidence (see B1) |
+| D1 | Desktop direction (ADR 0006) not yet accepted. Decided 2026-12-10: Apple Silicon only, 16 GB minimum, no team mode in v1 | Decision | Owner answers §7 questions 3 (Linux desktop) and 4 (distribution channel) and fills in the §9 gate conditions; Phase 1 starts only after acceptance. A desktop host with HVF/WHPX would also give the first real-Android evidence (see B1) |
 
 ## How to reproduce
 ```bash
