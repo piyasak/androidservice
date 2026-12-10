@@ -1,0 +1,193 @@
+# ADR 0006: DroidFleet Desktop, a local VM-style application for macOS and Windows
+
+Status: **Proposed. Awaiting review; gate conditions to be set by the reviewer (see §9).** Date: 2026-12-10.
+Supersedes: none. Amends: PRD §2–§3 (deployment model) once accepted. Relates to: ADR 0001 (adapters),
+ADR 0003 (queue), ADR 0004 (streaming).
+
+## 1. Context
+DroidFleet was built as a self-hosted server: a control plane, PostgreSQL, NATS and remote worker hosts.
+Everything except real Android has been verified, because real Android needs hardware virtualization
+(KVM, binder or a hypervisor), and neither the development host nor the free cloud tiers provide it
+(see PROGRESS.md, blocker B1).
+
+Most target users already own a machine that can run Android at near-native speed: an Apple Silicon Mac
+or a Windows PC with virtualization enabled. The product owner's requirements for this direction are:
+
+- **Platforms:** macOS and Windows.
+- **Performance:** fast, meaning quick instance start, a smooth screen, and low idle overhead.
+- **Cost:** low, meaning no servers to rent and few or no paid tools.
+
+## 2. Decision (summary)
+Build **DroidFleet Desktop**: a single installable application that manages Android instances on the
+local machine, the way a VM manager manages virtual machines. You can create, start, stop, snapshot and
+clone instances, view and control them in windows or a grid, and record and run workflows across them.
+The existing server product stays. A desktop install can **optionally join a team server as a worker**
+(phase 5), so the server investment is reused rather than abandoned.
+
+## 3. Decision details
+
+### 3.1 Supported platforms (v1)
+| Platform | Status | Notes |
+|---|---|---|
+| macOS 13+ on Apple Silicon (M1 or newer) | **Supported** | Primary performance target |
+| Windows 10/11 x64, virtualization enabled in firmware | **Supported** | |
+| macOS on Intel | Not in v1 | Works in principle (x86_64 + Hypervisor.framework); slower and hotter |
+| Windows on ARM | Not in v1 | Emulator support is limited |
+| Linux | Not in v1 | Already served by the server product with Redroid |
+
+### 3.2 Android engine
+- **The official Android Emulator** is the primary engine. The `avd` adapter (probe-only today) becomes
+  fully functional.
+  - **macOS:** ARM64 system images on Hypervisor.framework, so no instruction translation.
+  - **Windows:** x86_64 images on **Windows Hypervisor Platform (WHPX)**. On hosts without Hyper-V, use the
+    **Android Emulator Hypervisor Driver (AEHD)**. The app detects which applies and guides the user.
+    Intel HAXM is discontinued and is not used. Windows Subsystem for Android is discontinued and is not used.
+- **Host GPU rendering** is on by default (Metal on macOS, DirectX/ANGLE on Windows). Software rendering
+  is only a fallback.
+- **Physical phones over USB** use the existing `adb` adapter, limited to an explicit allowlist of serials.
+- The `mock` engine stays for tests, demos and CI. Mock instances remain labelled MOCK.
+
+### 3.3 Performance design
+1. **Golden snapshots plus Quick Boot.** Build one clean "golden" instance per profile. New instances clone
+   from it and start from the emulator snapshot instead of a cold boot. The 2–5 s start target is an
+   estimate to be measured, compared with 30–60 s for a cold boot.
+2. **Headless by default.** Instances run without an emulator window. Only the focused instance streams at
+   full frame rate; thumbnails stream at 1–2 fps; hidden instances stream nothing.
+3. **Zero-copy local screen.** Frames come from the emulator's gRPC control API, using the shared-memory
+   transport where available. The JPEG-over-WebSocket path (ADR 0004) is kept only for team mode.
+   Shared-memory availability must be confirmed in the phase-2 spike.
+4. **Lite profile.** 720×1280, 2 vCPU, 2 GB RAM, no audio and no camera, with optional ATD
+   ("Automated Test Device") images that run fewer background services. Use this profile for automation;
+   use full profiles for manual use.
+5. **One-process core.** The control plane and worker are linked into one Go process with the existing
+   in-memory bus (`NATS_URL=memory`). No NATS server, no network hop to the worker.
+6. **Admission control.** Before starting an instance, the app checks free RAM and disk against measured
+   per-instance usage, keeping a reserve. It refuses with a reason rather than letting the host thrash.
+
+Capacity hypotheses, **not measured**: Apple Silicon with 16 GB runs about 4 lite instances, with 32 GB
+about 8; a Windows PC with 16 GB runs about 3–4. These are verified in phase 2 and must not be published
+before then.
+
+### 3.4 Application architecture
+```
+┌──────────── DroidFleet Desktop (single app, single process) ───────────┐
+│ Wails shell: native window + existing Vue 3 UI (system WebView)        │
+│   UI ⇄ Go via Wails bindings (in-process IPC, no TCP port for the UI)   │
+│ Go core: scheduler · workflow executor · recorder · reconciler          │
+│   storage: embedded PostgreSQL (v1), local data dir                     │
+│   bus: in-memory                                                        │
+│   engines: avd (new) · adb · mock                                       │
+└────────────────────────────────────────────────────────────────────────┘
+          optional (phase 5): enroll as a worker of a team server (ADR 0003 protocol)
+```
+- **Shell: Wails** (Go and the system WebView: WebKit on macOS, WebView2 on Windows). It reuses the Go
+  backend and the Vue UI unchanged, with a small footprint.
+- **Storage: embedded PostgreSQL for v1.** The code relies on PostgreSQL-specific features (row-level
+  security, `SKIP LOCKED`, `jsonb`, advisory locks), so embedding PostgreSQL keeps it unchanged. SQLite is
+  revisited only if the idle footprint or installer size is unacceptable in phase 1.
+- **Local mode** is a configuration of the same code, not a fork:
+  - one implicit owner;
+  - no login screen;
+  - tenancy, worker-enrollment and billing screens are hidden;
+  - tenant isolation still runs, with a single tenant.
+- **Licensing** keeps the existing offline Ed25519-signed entitlements. A free or Pro split by instance
+  count needs no server.
+
+### 3.5 Security (local mode)
+- **No listening port for the UI.** The UI talks to Go through Wails in-process bindings.
+- If a local listener is needed (for example, for streaming), it:
+  - binds to `127.0.0.1` only;
+  - requires a random token generated at each launch;
+  - checks the `Host` and `Origin` headers, to block browser CSRF and DNS rebinding against localhost.
+- **ADB, gRPC and emulator console** stay on loopback. The emulator's gRPC uses its token authentication.
+- **Running programs:** external processes (emulator, adb, sdkmanager, avdmanager) run only through
+  `adapters/execx`, with an allowlist and validated arguments.
+- **Data:** secrets are encrypted at rest, with the key in the macOS Keychain or the Windows Credential
+  Manager (DPAPI). Screen content is not logged.
+- The ground rules in `CLAUDE.md` are unchanged:
+  - authorized test automation only;
+  - no identity or device spoofing, no attestation bypass, no bulk account creation, no fake engagement.
+
+### 3.6 Licensing and distribution
+- **The Android SDK, emulator and system images are not bundled.** The app downloads them from Google's
+  official repository only after the user accepts the Android SDK licence in the app, and records that
+  acceptance.
+- **Default images:** AOSP or Google APIs only. Google Play images only if their licence terms permit the
+  intended use.
+- **Distribution:**
+  - **Early:** unsigned builds for internal testers (cost USD 0).
+    - macOS: the user has to choose right-click → Open.
+    - Windows: SmartScreen shows a warning.
+  - **Later:** signed and notarized builds.
+    - macOS: Apple Developer Program, USD 99/year.
+    - Windows: Microsoft Trusted Signing, about USD 10/month if eligible, or an OV certificate.
+    - Paid signing needs owner approval (`CLAUDE.md`: no paid services without approval).
+
+### 3.7 Phases
+| Phase | Deliverable | Where it's built and verified |
+|---|---|---|
+| 1 | Wails shell, one-process core, embedded PostgreSQL, in-memory bus, local mode, mock engine | Cloud dev environment; Windows cross-compile to be confirmed |
+| 2 | `avd` engine: SDK download with licence acceptance, host checks (Hypervisor.framework / WHPX / AEHD), create/start/stop, golden snapshot and clone, app install, gRPC frames and input. **Measure capacity and start time.** | Owner's Mac and Windows PC |
+| 3 | Instance windows, grid view, multi-instance workflow runs, admission control, recorder in local mode | Owner's machines |
+| 4 | Installers (`.dmg` / `.msi`), auto-update, optional signing | Owner's machines |
+| 5 | Optional team mode: desktop enrolls as a worker of a team server | Both |
+
+## 4. Alternatives considered
+| Option | Why not chosen |
+|---|---|
+| Keep server-only; host workers on free cloud | Free tiers lack KVM or binder, sleep when idle (Render) or have small, unreliable capacity (Oracle ARM) |
+| Electron shell | About 300 MB+ RAM and installer per app; would add a Node backend layer |
+| Tauri shell | Light, but a Rust shell plus a Go sidecar means two runtimes; Wails keeps one |
+| Native UIs (SwiftUI + WinUI) | Two UIs to build; throws away the working Vue UI |
+| Bundle the emulator and images in the installer | Licence terms; installer size of several GB |
+| Port to SQLite now | Large rewrite of data-access code (RLS, `SKIP LOCKED`, `jsonb`) before any user value |
+| Windows Subsystem for Android | Discontinued |
+| Intel HAXM | Discontinued |
+
+## 5. Consequences
+**Positive**
+- Real Android on hardware users already own; no hosting cost.
+- Reuses most of the codebase: workflow model, executor, recorder, studio UI, adapters, licensing, tests.
+
+**Negative or costs**
+- Two desktop platforms to test, each with its own virtualization stack.
+- Platform-specific installer and signing work.
+- An embedded database to manage (start/stop, upgrades, backups of the local data directory).
+
+**Constraint:** phases 2–4 cannot be verified in the cloud development environment. They need the owner's
+Mac and Windows machines, either connected to the session or used to run the test steps.
+
+## 6. Risks
+| # | Risk | Mitigation |
+|---|---|---|
+| D1 | Capacity and boot-time targets miss on 16 GB machines | Lite profile, headless default, admission control; publish only measured numbers |
+| D2 | WHPX/AEHD setup friction on Windows (Hyper-V and BIOS settings) | Host-check wizard with exact steps; document admin-only steps, never change them silently |
+| D3 | Emulator gRPC shared-memory transport unavailable or unstable on a platform | Fall back to gRPC frames with encoding; decide in the phase-2 spike |
+| D4 | Embedded PostgreSQL footprint or installer size too large | Measure in phase 1; SQLite migration path |
+| D5 | Unsigned builds blocked by OS policy for some users | Signing in phase 4, after approval |
+| D6 | Misuse risk typical of multi-instance Android tools | Ground rules in §3.5; no spoofing or fingerprint features; audit log stays on |
+| D7 | Wails cross-compile from Linux for Windows does not work as expected | Build on the Windows machine or a CI Windows runner |
+
+## 7. Open questions for the reviewer
+1. Do v1 testers include Intel Macs? This ADR assumes no.
+2. Is the minimum RAM to support 8 GB or 16 GB? It sets the default profile and the capacity targets.
+3. Should Linux desktop be in scope later, or stay server-only?
+4. What is the distribution channel (direct download, internal only, app stores)? It drives the signing timeline.
+5. Is team mode (phase 5) required for v1?
+
+## 8. Verification
+Each phase's results are recorded in PROGRESS.md the same way as now: exact command, real output summary,
+machine model and RAM. Numbers from mock instances are never presented as emulator performance.
+
+## 9. Gate conditions (to be defined by the reviewer)
+> The reviewer sets the conditions that must hold before each phase may start or be called done. The
+> candidates below are **suggestions only** and are not binding until the reviewer edits this section and
+> changes the status to Accepted.
+
+| Gate | Condition (reviewer to fill) | Suggested candidates |
+|---|---|---|
+| G0: ADR accepted | | Open questions in §7 answered; PRD amendment agreed |
+| G1: Phase 1 done | | Desktop app launches on macOS and Windows; mock instance create/run workflow works; existing CI green; idle RAM of the app measured and recorded |
+| G2: Phase 2 done | | Real instance created, started and controlled on both platforms; cold-boot and snapshot-start times measured (p50/p95, n ≥ 20); max stable lite instances measured on the owner's machines |
+| G3: Phase 3 done | | Workflow runs on N real instances with recorded success rate; screen latency measured; admission control refuses when over capacity |
+| G4: Release | | Installers built; licence-acceptance flow verified; security review of local mode (no open UI port, loopback-only listeners, token checks) done |
