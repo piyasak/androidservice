@@ -1,6 +1,6 @@
 # PROGRESS — DroidFleet AI
 
-Last updated: 2026-12-10. `main` is at `69d19ba` (PR #1 and PR #2 merged).
+Last updated: 2026-12-10. `main` is at `1d1f2f0` (PRs #1, #2, #14 and #15 merged).
 The gate is PRD §13 "Definition of done". Each line below records what was actually run and what it
 actually returned. Nothing here was extrapolated from mock results to real hardware.
 
@@ -26,12 +26,15 @@ trial. Not production-ready.** See "Blockers and risks".
 |---|---|
 | PR #1: platform S0–S6, CI pipeline (`.github/workflows/ci.yml`) | Merged into `main` as `9824f96` (merge commit), pinned to head `5806339` after all 5 CI jobs passed |
 | PR #2: dependency scanning, Dependabot, ADR 0006 | Merged into `main` as `69d19ba` (merge commit), pinned to head `8a9f508` after all 9 checks passed |
-| CI on `8a9f508` (GitHub Actions) | **9/9 success**: Go (vet, unit + PostgreSQL integration, race); Web (typecheck, lint, unit, build); Vision (pytest); OpenAPI + Prometheus config; Compose stack (smoke + Playwright, mock engine); Go (govulncheck); npm audit (apps/web); npm audit (tests/e2e); pip-audit (services/vision) |
-| Dependency scanning (`.github/workflows/security.yml`) | Runs on every PR, on push to `main`, weekly (Mon 03:17 UTC) and on demand. Locally: `npm audit` reports 0 vulnerabilities in `apps/web` and `tests/e2e`; `pip-audit` is clean. `govulncheck` and `npm audit signatures` were not run locally (the sandbox cannot reach vuln.go.dev or the sigstore TUF CDN); they pass in CI |
+| PR #14: PROGRESS status update | Merged into `main` as `27c4f25` (merge commit), pinned to head `0dff38a` after all 9 checks passed |
+| PR #15: ADR 0006 owner decisions and desktop phase 1 | Merged into `main` as `1d1f2f0` (merge commit), pinned to head `c534dcb` after all 12 checks passed |
+| CI on `c534dcb` (GitHub Actions) | **12/12 success**: Go (vet, unit + PostgreSQL integration, race); Web (typecheck, lint, unit, build); Vision (pytest); OpenAPI + Prometheus config; Compose stack (smoke + Playwright, mock engine); Go (govulncheck); npm audit (apps/web); npm audit (tests/e2e); pip-audit (services/vision); Desktop (macOS Apple Silicon); Desktop (Windows x64); Desktop (Linux x64, dev only) |
+| Desktop workflow (`.github/workflows/desktop.yml`) | Runs on every PR and on push to `main`. On each OS: the core test, a build, the UI self-test in the real webview, and idle memory. On Windows it also checks that PostgreSQL stops after a normal quit and after a forced kill. The PostgreSQL archive is cached (`DROIDFLEET_PG_CACHE`) because Maven Central sometimes refuses runners |
+| Dependency scanning (`.github/workflows/security.yml`) | Runs on every PR, on push to `main`, weekly (Mon 03:17 UTC) and on demand. Locally: `npm audit` reports 0 vulnerabilities in `apps/web` and `tests/e2e`; `pip-audit` is clean. `govulncheck` and `npm audit signatures` were not run locally (the sandbox cannot reach vuln.go.dev or the sigstore TUF CDN); they pass in CI. `npm audit signatures` runs with npm 11.21.3, pinned, because npm 10 rejects keyless provenance (EMISSINGSIGNATUREKEY) |
 | Fixes from the first scan | `apps/web`: vitest → 5.1.2 plus scoped `js-beautify` overrides (8 dev-only advisories cleared; web tests still 24/24). `services/vision`: pytest → 9.0.3 for PYSEC-2026-1845 (vision tests still 6/6) |
 | Dependabot (`.github/dependabot.yml`) | Weekly updates for gomod, npm (`apps/web`, `tests/e2e`), pip, GitHub Actions and Docker; minor and patch updates grouped |
-| ADR 0006, DroidFleet Desktop (macOS + Windows, official Android Emulator) | **Proposed**. The §9 gate conditions (G0–G4) are for the reviewer to set. No desktop code exists, and none will be written until the ADR is accepted |
-| Remote branch `claude/awesome-lovelace-o2bic6` | Not deleted: the API delete was refused by the session proxy (403). The owner can delete it from the PR page |
+| ADR 0006, DroidFleet Desktop (macOS + Windows, official Android Emulator) | **Proposed**, with owner decisions recorded: Apple Silicon only, 16 GB minimum, no team mode in v1. **Phase 1 is implemented and merged** on the owner's instruction (see below). Still open: §7 Q3 (Linux desktop), §7 Q4 (distribution channel), the §9 gate conditions (G0–G4), and the owner's review of phase 1 against G1 |
+| Remote branch `claude/awesome-lovelace-o2bic6` | Fast-forwarded to `main` after PR #15 and reused for this update. This session's proxy refuses branch deletion through both the API (403) and `git push --delete`, so the owner deletes it from the PR page after the last merge |
 
 ## Desktop app, ADR 0006 phase 1 (2026-12-10)
 Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
