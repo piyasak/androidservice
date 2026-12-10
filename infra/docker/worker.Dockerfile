@@ -14,7 +14,7 @@ COPY packages ./packages
 COPY services/worker ./services/worker
 RUN go build -trimpath -ldflags="-s -w" -o /out/droidfleet-worker ./services/worker/cmd/worker
 
-FROM alpine:3.22
+FROM alpine:3.25
 RUN addgroup -S droidfleet && adduser -S -G droidfleet -H -u 10001 droidfleet \
  && mkdir -p /data/worker && chown -R droidfleet:droidfleet /data
 COPY --from=go /out/droidfleet-worker /usr/local/bin/

@@ -23,7 +23,7 @@ COPY services ./services
 RUN go build -trimpath -ldflags="-s -w" -o /out/droidfleet-controlplane ./services/control-plane/cmd/controlplane \
  && go build -trimpath -ldflags="-s -w" -o /out/licensectl ./services/control-plane/cmd/licensectl
 
-FROM alpine:3.22
+FROM alpine:3.25
 RUN addgroup -S droidfleet && adduser -S -G droidfleet -H -u 10001 droidfleet \
  && mkdir -p /data/artifacts /data/nats /shared && chown -R droidfleet:droidfleet /data /shared
 COPY --from=go /out/ /usr/local/bin/
