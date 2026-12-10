@@ -121,6 +121,10 @@ func Start(ctx context.Context, o Options) (c *Core, err error) {
 		if err := checkNotRoot(); err != nil {
 			return c, err
 		}
+		if err := tieChildrenToProcess(); err != nil {
+			// Not fatal: the next launch still stops a server left behind (stopStale).
+			slog.Warn("PostgreSQL will outlive the app if it is killed", "err", err)
+		}
 		c.pg, err = startPG(ctx, o.DataDir, sec, c.opts.Logs)
 		if err != nil {
 			return c, err
