@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Control plane + web UI. Build from the repository root:
 #   docker build -f infra/docker/controlplane.Dockerfile -t droidfleet/controlplane .
-FROM node:22-alpine AS web
+FROM node:25-alpine AS web
 WORKDIR /src/apps/web
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN --mount=type=secret,id=extra_ca,required=false \
