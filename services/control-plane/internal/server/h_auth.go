@@ -14,7 +14,14 @@ import (
 var dummyHash, _ = auth.HashPassword("timing-equalizer-password")
 
 func (s *Server) authConfig(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"mode": s.cfg.AuthMode, "version": Version})
+	out := map[string]any{"mode": s.cfg.AuthMode, "version": Version}
+	if s.cfg.LocalMode {
+		out["local_mode"] = true
+		if s.cfg.WSBase != "" {
+			out["ws_base"] = s.cfg.WSBase
+		}
+	}
+	writeJSON(w, 200, out)
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -24,6 +31,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, r, err)
+		return
+	}
+	if s.cfg.LocalMode {
+		writeErr(w, r, errf(400, "auth_mode", "password login is disabled in the desktop app"))
 		return
 	}
 	if s.cfg.AuthMode != "local" {

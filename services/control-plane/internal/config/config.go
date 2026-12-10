@@ -38,6 +38,13 @@ type Config struct {
 	MetricsToken      string
 	ReconcileEvery    time.Duration
 	AllowPrivateHTTP  bool
+	// LocalMode is the single-user desktop configuration (ADR 0006): one implicit owner, no password login.
+	// It is set only by the desktop core, never from the environment.
+	LocalMode bool
+	// WSBase is the loopback WebSocket base URL (ws://127.0.0.1:port) the desktop UI uses for live streams.
+	WSBase string
+	// WSOriginHosts are extra Origin hosts accepted on WebSocket upgrades (desktop webview origins).
+	WSOriginHosts []string
 }
 
 func env(k, def string) string {
@@ -47,7 +54,8 @@ func env(k, def string) string {
 	return def
 }
 
-func derive(master []byte, label string) []byte {
+// Derive returns a purpose-specific key from the master secret.
+func Derive(master []byte, label string) []byte {
 	h := sha256.Sum256(append(append([]byte{}, master...), []byte("|"+label)...))
 	return h[:]
 }
@@ -79,8 +87,8 @@ func Load() (*Config, error) {
 		return nil, errors.New("JWT_SECRET must be at least 32 characters (generate with: openssl rand -hex 32)")
 	}
 	c.JWTSecret = []byte(secret)
-	c.TicketSecret = derive(c.JWTSecret, "ticket")
-	c.ArtifactSecret = derive(c.JWTSecret, "artifact")
+	c.TicketSecret = Derive(c.JWTSecret, "ticket")
+	c.ArtifactSecret = Derive(c.JWTSecret, "artifact")
 	sk := env("SECRETS_KEY", "")
 	key, err := base64.StdEncoding.DecodeString(sk)
 	if err != nil || len(key) != 32 {

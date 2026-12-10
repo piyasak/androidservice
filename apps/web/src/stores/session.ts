@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { api, configureClient } from '@/api/client'
+import { api, configureClient, setWsBase } from '@/api/client'
 import type { Me, Membership } from '@/api/types'
 
 const TOKEN_KEY = 'df.token'
@@ -13,6 +13,9 @@ export const useSession = defineStore('session', () => {
   const tenantId = ref<string | null>(sessionStorage.getItem(TENANT_KEY))
   const me = ref<Me | null>(null)
   const expired = ref(false)
+  // Desktop app (ADR 0006): one implicit owner, no login; the shell authenticates API calls in-process.
+  const localMode = ref(false)
+  let configLoaded: Promise<void> | null = null
 
   configureClient(
     () => ({ token: token.value, tenantId: tenantId.value }),
@@ -25,6 +28,20 @@ export const useSession = defineStore('session', () => {
   const tenant = computed<Membership | null>(() => me.value?.memberships.find((m) => m.id === tenantId.value) ?? me.value?.memberships[0] ?? null)
   const role = computed(() => tenant.value?.role ?? null)
   const permissions = computed(() => new Set(role.value && me.value ? (me.value.role_permissions[role.value] ?? []) : []))
+
+  // loadConfig reads /auth/config once per page load. Failure leaves the normal (login) behaviour.
+  function loadConfig(): Promise<void> {
+    configLoaded ??= api
+      .get<{ mode: string; local_mode?: boolean; ws_base?: string }>('/auth/config')
+      .then((c) => {
+        localMode.value = c.local_mode === true
+        setWsBase(localMode.value ? c.ws_base : null)
+      })
+      .catch(() => {
+        configLoaded = null
+      })
+    return configLoaded ?? Promise.resolve()
+  }
 
   function can(perm: string): boolean {
     return permissions.value.has(perm)
@@ -57,5 +74,7 @@ export const useSession = defineStore('session', () => {
     sessionStorage.removeItem(TOKEN_KEY)
   }
 
-  return { token, tenantId, me, tenant, role, permissions, expired, can, login, loadMe, selectTenant, logout }
+  const authenticated = computed(() => !!token.value || localMode.value)
+
+  return { token, tenantId, me, tenant, role, permissions, expired, localMode, authenticated, can, login, loadMe, loadConfig, selectTenant, logout }
 })

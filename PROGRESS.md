@@ -15,6 +15,7 @@ actually returned. Nothing here was extrapolated from mock results to real hardw
 | S4 | Multi-node, monitoring, capacity benchmark, failure recovery | **Partial**: monitoring verified live; recovery tested; benchmark is control-plane-only (mock); multiple workers tested in-process on one host, never across machines |
 | S5 | Tenant security, licensing, install docs, paid pilot | **Done except the paid pilot** (a business activity, not code) |
 | S6 | Optional AI, extra adapters, cloud billing | **Partial**: AI proposer with policy and approval is done; AVD/Cuttlefish are probe-only; no payment provider (none was approved) |
+| Desktop P1 | ADR 0006 phase 1: Wails shell, one-process core, embedded PostgreSQL, local mode, mock engine | **Implemented, awaiting owner review against G1**. Verified on Linux here, and in CI on macOS Apple Silicon and Windows x64 runners: core test, build, UI self-test and idle memory all pass (see below). No Android runs yet |
 
 Release readiness: **suitable for a mock-engine evaluation or demo and for a first real-hardware
 trial. Not production-ready.** See "Blockers and risks".
@@ -31,6 +32,82 @@ trial. Not production-ready.** See "Blockers and risks".
 | Dependabot (`.github/dependabot.yml`) | Weekly updates for gomod, npm (`apps/web`, `tests/e2e`), pip, GitHub Actions and Docker; minor and patch updates grouped |
 | ADR 0006, DroidFleet Desktop (macOS + Windows, official Android Emulator) | **Proposed**. The §9 gate conditions (G0–G4) are for the reviewer to set. No desktop code exists, and none will be written until the ADR is accepted |
 | Remote branch `claude/awesome-lovelace-o2bic6` | Not deleted: the API delete was refused by the session proxy (403). The owner can delete it from the PR page |
+
+## Desktop app, ADR 0006 phase 1 (2026-12-10)
+Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
+results say nothing about Android Emulator performance.
+
+**Here: Linux x86_64 container, WebKitGTK 2.52 under Xvfb, run as an unprivileged user.** Linux is a
+dev/CI build, not a v1 platform.
+
+| Command | Result |
+|---|---|
+| `go test -race -count=1 -v ./services/control-plane/localcore/`, run as a non-root user (initdb refuses root) | **5 PASS** (`TestDesktopCoreEndToEnd` 25.3 s, `TestStartRequiresDataDir`, and 3 download-retry tests against a local 503 server). See the checks below. |
+| Go suite excluding localcore, `go test -race -count=1 -p 1` against local PostgreSQL | exit 0; **56 PASS, 0 FAIL, 0 SKIP**, same as before the change |
+| `make web-test` (vue-tsc, eslint, vitest) | typecheck OK, lint clean, **8 files / 26 tests passed** (2 new for `wsURL`) |
+| `make desktop-web && make desktop-linux` | built `droidfleet-desktop`, 23.2 MB |
+| `make desktop-windows` (cross-compile) | built `droidfleet-desktop.exe`, 24.2 MB. **Not run here** |
+| `./scripts/desktop-selftest.sh apps/desktop/build/droidfleet-desktop` | **ok**: origin `wails://wails`, all 8 in-page steps passed in 1.6 s; core ready 4.6 s after launch on a fresh data dir |
+| Core startup, fresh data dir then same dir (4 launches) | 3931 ms cold (PostgreSQL download, initdb, migrations); warm 270, 277, 262 ms |
+| `scripts/desktop-idle-mem.sh`, 30 s idle after start, one sample | PSS: app 145 MiB, WebKit 270 MiB, PostgreSQL 48 MiB (13 processes), **total 463 MiB** (RSS total 792 MiB). The app process includes the GTK/WebKit UI process, so the Go core cannot be separated |
+| PostgreSQL processes left after the app quits | 0 |
+
+`TestDesktopCoreEndToEnd` checks:
+- local mode is advertised, and password login returns 400;
+- worker routes and `/metrics` return 404 through the UI handler;
+- the SPA fallback works;
+- the UI CSP's `connect-src` names exactly the loopback listener;
+- the database role is neither superuser nor BYPASSRLS;
+- PostgreSQL runs with `listen_addresses=127.0.0.1` and no Unix socket;
+- the embedded worker comes online;
+- a mock device starts, the synthetic app installs, and the demo workflow succeeds;
+- a JPEG live frame arrives over the loopback WebSocket from Origin `wails://wails`;
+- a foreign Origin gets 403, a missing Origin gets 403, a rebinding Host gets 403, and other paths on the
+  listener get 404;
+- `local-secrets.json` has mode 0600;
+- after a restart on the same data directory: the same owner, the device persists, the worker credential is
+  reused (1 worker), and the run is still recorded.
+
+The self-test steps run inside the webview: `ui_rendered`, with no password field and Workers/Usage hidden;
+`local_mode`; `events_websocket`; `worker_online`; `device_running` (engine `mock`); `app_installed`;
+`workflow_succeeded`; `live_frame`.
+
+**macOS (Apple Silicon) and Windows x64, on GitHub's runners.** These are CI virtual machines, not the
+owner's Mac or PC. One run of the `Desktop` workflow on commit fd16426:
+https://github.com/piyasak/androidservice/actions/runs/48487677762
+
+Runners:
+- **macOS:** `macos-latest`, Apple M1 (Virtual), 7.0 GiB RAM, macOS 26.7.2, arm64.
+- **Windows:** `windows-latest`, Windows Server 2025 Datacenter 10.0.26100, 16.0 GiB RAM, x64.
+
+| Check | macOS Apple Silicon | Windows x64 |
+|---|---|---|
+| `go test -count=1 -v ./services/control-plane/localcore/` | **5 PASS** (`TestDesktopCoreEndToEnd` 7.3 s) | **5 PASS** (`TestDesktopCoreEndToEnd` 14.6 s) |
+| Build | `make desktop-macos`: unsigned `DroidFleet.app`, min macOS 13 | `make desktop-windows`: `droidfleet-desktop.exe`, no cgo |
+| `./scripts/desktop-selftest.sh` | **ok**: origin `wails://wails`, 8/8 steps in 3.1 s, core ready 8.7 s after launch | **ok**: origin `http://wails.localhost` (WebView2), 8/8 steps in 1.7 s, core ready 10.4 s after launch |
+| Core startup, fresh data dir (PostgreSQL download, initdb, migrations) | 7268 ms | 5108 ms |
+| Idle memory after 30 s, one sample | RSS: app 236 MiB, WebKit 106 MiB (2 processes), PostgreSQL 151 MiB (13 processes), **total 493 MiB**. macOS has no PSS, so RSS double-counts shared pages | Working set: app 94 MiB, WebView2 309 MiB (6 processes), PostgreSQL 224 MiB (13 processes), **total 627 MiB**. Private bytes total **273 MiB** |
+| PostgreSQL processes left after quitting | 0 | 0 after closing the window. **0 after a forced kill** (14 running before it), from the kill-on-close Job Object |
+
+The same run on the Linux runner: self-test ok (8/8 in 1.3 s), PSS total 495 MiB.
+
+These figures are one sample each on shared CI machines, with the mock engine. They are not a benchmark and
+say nothing about the owner's hardware or the Android Emulator. The macOS run reports 13 PostgreSQL processes
+because the measuring script was fixed: earlier runs counted only the postmaster.
+
+**Fixed while getting CI green:**
+- The macOS link failure: `UTType` was undefined until the build linked the `UniformTypeIdentifiers`
+  framework.
+- On Windows, PostgreSQL outlived an app that was killed. It is now stopped by a Job Object.
+- Maven Central sometimes refuses the PostgreSQL download from CI runners. First launch now retries, and CI
+  caches the archive (`DROIDFLEET_PG_CACHE`).
+- `npm audit signatures` failed on keyless provenance with npm 10. That step now uses npm 11.21.3.
+
+**Open items before release (G4):**
+- secrets into Keychain/DPAPI;
+- signing and notarization (needs approval);
+- host memory measurement on macOS and Windows (phase 3 admission control);
+- bundling PostgreSQL in the installer instead of downloading it on first launch.
 
 ## Environment the evidence comes from
 - Linux x86-64 container with 4 vCPU and 15.7 GiB RAM, kernel 6.18.44, Go 1.26.0, Node 22, PostgreSQL 16.
@@ -119,7 +196,7 @@ completions. It is fixed in 527ee12, with a regression test that fails 3/3 witho
 | R7 | Restore drill did not boot a control plane on the restored DB | Ops | Full drill on staging |
 | R8 | Image and app licensing: no GMS assumed; approval gate exists | Legal | Review each image before approval |
 | R9 | No payment provider; no billing claims | Business | Only with explicit approval |
-| D1 | Desktop direction (ADR 0006) not yet decided | Decision | Owner reviews the ADR and fills in the §9 gate conditions; Phase 1 starts only after acceptance. A desktop host with HVF/WHPX would also give the first real-Android evidence (see B1) |
+| D1 | ADR 0006 not yet accepted. Decided 2026-12-10: Apple Silicon only, 16 GB minimum, no team mode in v1. Phase 1 was built on the owner's instruction | Decision | Owner answers §7 questions 3 (Linux desktop) and 4 (distribution channel), sets the §9 gate conditions and reviews phase 1 against G1. Phase 2 needs the owner's Mac and Windows PC. A desktop host with HVF/WHPX would also give the first real-Android evidence (see B1) |
 
 ## How to reproduce
 ```bash

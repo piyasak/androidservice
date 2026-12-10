@@ -12,24 +12,24 @@ const router = useRouter()
 const nav = [
   { to: '/', label: 'Overview', icon: '◎' },
   { to: '/devices', label: 'Devices', icon: '▯' },
-  { to: '/workers', label: 'Workers', icon: '⚙' },
+  { to: '/workers', label: 'Workers', icon: '⚙', server: true },
   { to: '/workflows', label: 'Workflows', icon: '⇄' },
   { to: '/runs', label: 'Runs', icon: '▶' },
   { to: '/schedules', label: 'Schedules', icon: '⏱' },
   { to: '/catalog', label: 'Catalog', icon: '☰' },
   { to: '/alerts', label: 'Alerts', icon: '!' },
   { to: '/audit', label: 'Audit log', icon: '✎', perm: 'audit.read' },
-  { to: '/usage', label: 'Usage & plan', icon: '%' },
+  { to: '/usage', label: 'Usage & plan', icon: '%', server: true },
   { to: '/settings', label: 'Settings', icon: '⚑' },
 ]
-const visibleNav = computed(() => nav.filter((n) => !n.perm || s.can(n.perm)))
+const visibleNav = computed(() => nav.filter((n) => (!n.perm || s.can(n.perm)) && !(s.localMode && n.server)))
 const shell = computed(() => !route.meta.public)
 
 watch(
-  () => [s.token, s.tenantId] as const,
-  ([token]) => {
+  () => [s.authenticated, s.tenantId, s.me] as const,
+  ([authenticated, , me]) => {
     stopEvents()
-    if (token) startEvents()
+    if (authenticated && me) startEvents()
   },
   { immediate: true },
 )
@@ -70,7 +70,11 @@ function isActive(to: string): boolean {
           <span class="w-4 text-center text-muted" aria-hidden="true">{{ n.icon }}</span>{{ n.label }}
         </RouterLink>
       </nav>
-      <div class="space-y-2 border-t border-line p-3 text-xs">
+      <div v-if="s.localMode" class="border-t border-line p-3 text-xs text-muted" data-testid="desktop-footer">
+        <div class="font-medium text-fg">This computer</div>
+        <div>Desktop app · local data only</div>
+      </div>
+      <div v-else class="space-y-2 border-t border-line p-3 text-xs">
         <label for="tenant" class="sr-only">Tenant</label>
         <select id="tenant" class="w-full" :value="s.tenantId ?? ''" @change="switchTenant">
           <option v-for="m in s.me.memberships" :key="m.id" :value="m.id">{{ m.name }}</option>

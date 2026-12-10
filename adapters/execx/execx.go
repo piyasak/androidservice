@@ -14,7 +14,7 @@ import (
 )
 
 // passEnv lists the only parent environment variables forwarded to child processes.
-var passEnv = []string{"HOME", "DOCKER_HOST", "DOCKER_CONFIG", "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_AVD_HOME", "ADB_VENDOR_KEYS", "TMPDIR"}
+var passEnv = []string{"HOME", "DOCKER_HOST", "DOCKER_CONFIG", "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_AVD_HOME", "ADB_VENDOR_KEYS", "TMPDIR", "SystemRoot", "TEMP", "TMP"}
 
 // MaxOutput caps captured stdout/stderr to protect the worker from runaway output.
 const MaxOutput = 32 << 20

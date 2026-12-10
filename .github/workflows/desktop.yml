@@ -1,0 +1,160 @@
+name: Desktop
+
+# DroidFleet Desktop (ADR 0006), phase 1: build the Wails app on each platform, run the UI self-test in the
+# real webview, run the desktop-core test with the real embedded PostgreSQL, and record idle memory.
+# Mock engine only: nothing here runs Android.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: Desktop (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            os: macos-latest
+          - name: Windows x64
+            os: windows-latest
+          - name: Linux x64 (dev only)
+            os: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            apps/desktop/go.sum
+      # The desktop core downloads PostgreSQL from Maven Central on first start, and runners are sometimes
+      # refused. Share one checksum-verified archive across runs (localcore.PGCacheEnv).
+      - name: PostgreSQL archive cache for the desktop core
+        run: echo "DROIDFLEET_PG_CACHE=$RUNNER_TEMP/pgcache" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/pgcache
+          key: embedded-postgres-16.9.0-${{ runner.os }}-${{ runner.arch }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libgtk-3-dev libwebkit2gtk-4.1-dev xvfb
+      - name: Host
+        run: |
+          echo "runner: ${{ matrix.os }} $(uname -a)"
+          go version
+          if [[ "$RUNNER_OS" == "macOS" ]]; then sysctl -n machdep.cpu.brand_string hw.memsize; sw_vers; fi
+          if [[ "$RUNNER_OS" == "Windows" ]]; then powershell -NoProfile -Command "Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,TotalVisibleMemorySize | Format-List"; fi
+      - name: Desktop core test (embedded PostgreSQL, mock worker)
+        run: go test -count=1 -v ./services/control-plane/localcore/
+      - name: Web UI for the desktop app
+        run: |
+          (cd apps/web && npm ci --no-audit --no-fund && npm run build)
+          find apps/desktop/frontend/dist -mindepth 1 ! -name .gitkeep -delete
+          cp -R apps/web/dist/. apps/desktop/frontend/dist/
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: make desktop-macos
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cd apps/desktop
+          CGO_ENABLED=0 go build -tags desktop,production -trimpath -ldflags "-s -w -H windowsgui" -o build/droidfleet-desktop.exe .
+      - name: Build (Linux) and Windows cross-compile check
+        if: runner.os == 'Linux'
+        run: |
+          make desktop-linux
+          make desktop-windows
+          (cd apps/desktop && go vet -tags desktop,production,webkit2_41 . && GOOS=windows go vet -tags desktop,production .)
+      - name: Locate binary
+        id: bin
+        run: |
+          case "$RUNNER_OS" in
+            macOS) echo "path=apps/desktop/build/DroidFleet.app/Contents/MacOS/DroidFleet" >> "$GITHUB_OUTPUT" ;;
+            Windows) echo "path=apps/desktop/build/droidfleet-desktop.exe" >> "$GITHUB_OUTPUT" ;;
+            Linux) echo "path=apps/desktop/build/droidfleet-desktop" >> "$GITHUB_OUTPUT" ;;
+          esac
+          ls -la apps/desktop/build
+      - name: UI self-test in the real webview
+        run: |
+          mkdir -p out
+          ./scripts/desktop-selftest.sh "${{ steps.bin.outputs.path }}" "$PWD/out/selftest-${{ runner.os }}.json"
+      - name: Idle memory (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: |
+          {
+            echo "### Idle memory: ${{ matrix.name }} (${{ matrix.os }} runner, one sample)"
+            ./scripts/desktop-idle-mem.sh "${{ steps.bin.outputs.path }}"
+          } | tee -a "$GITHUB_STEP_SUMMARY" | tee "out/idle-mem-${{ runner.os }}.md"
+      - name: Idle memory (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $data = Join-Path $env:RUNNER_TEMP "df-idle"
+          $exe = Resolve-Path "${{ steps.bin.outputs.path }}"
+          $p = Start-Process -FilePath $exe -ArgumentList @("-data-dir", $data) -PassThru
+          $log = Join-Path $data "logs\desktop.log"
+          for ($i = 0; $i -lt 480; $i++) { if ((Test-Path $log) -and (Select-String -Path $log -Pattern "desktop core ready" -Quiet)) { break }; Start-Sleep -Milliseconds 500 }
+          $startup = (Select-String -Path $log -Pattern '"startup_ms":(\d+)').Matches | Select-Object -First 1 | ForEach-Object { $_.Groups[1].Value }
+          Start-Sleep -Seconds 30
+          $kinds = @{ "app" = @("droidfleet-desktop"); "webview" = @("msedgewebview2"); "postgres" = @("postgres") }
+          $lines = @("### Idle memory: ${{ matrix.name }} (${{ matrix.os }} runner, one sample)", "", "| process kind | processes | working set MiB | private MiB |", "|---|---|---|---|")
+          $tw = 0; $tp = 0
+          foreach ($k in $kinds.Keys) {
+            $procs = Get-Process -Name $kinds[$k] -ErrorAction SilentlyContinue
+            $ws = ($procs | Measure-Object WorkingSet64 -Sum).Sum / 1MB
+            $pm = ($procs | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB
+            $tw += $ws; $tp += $pm
+            $lines += ("| {0} | {1} | {2:N1} | {3:N1} |" -f $k, @($procs).Count, $ws, $pm)
+          }
+          $lines += ("| **total** | | {0:N1} | {1:N1} |" -f $tw, $tp)
+          $lines += ""
+          $lines += "core startup (fresh data dir, includes PostgreSQL download and initdb): $startup ms; idle 30 s"
+          function Wait-PgGone { for ($i = 0; $i -lt 40; $i++) { if (-not (Get-Process -Name postgres -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 500 }; @(Get-Process -Name postgres -ErrorAction SilentlyContinue).Count }
+          # Quit as a user does (WM_CLOSE to the window), so the app's shutdown stops PostgreSQL.
+          $graceful = $p.CloseMainWindow() -and $p.WaitForExit(30000)
+          if (-not $graceful) { Stop-Process -Id $p.Id -Force }
+          $left = Wait-PgGone
+          $lines += "postgres processes left after closing the window (graceful=$graceful): $left"
+          # End the app without its shutdown (End task / crash): the kill-on-close Job Object must stop PostgreSQL.
+          $p = Start-Process -FilePath $exe -ArgumentList @("-data-dir", $data) -PassThru
+          for ($i = 0; $i -lt 240; $i++) { if (@(Select-String -Path $log -Pattern "desktop core ready").Count -ge 2) { break }; Start-Sleep -Milliseconds 500 }
+          $before = @(Get-Process -Name postgres -ErrorAction SilentlyContinue).Count
+          Stop-Process -Id $p.Id -Force
+          $leftKilled = Wait-PgGone
+          $lines += "postgres processes after a forced kill: $before before, $leftKilled left"
+          New-Item -ItemType Directory -Force out | Out-Null
+          $lines | Tee-Object -FilePath "out/idle-mem-Windows.md" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          $lines
+          if (-not $graceful -or $left -ne 0 -or $before -eq 0 -or $leftKilled -ne 0) { Write-Error "PostgreSQL outlived the app"; exit 1 }
+      - name: Self-test report to summary
+        if: always()
+        run: |
+          f="out/selftest-${{ runner.os }}.json"
+          { echo "### Self-test: ${{ matrix.name }}"; echo '```json'; cat "$f" 2>/dev/null || echo "no report"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-${{ runner.os }}
+          path: out/
+          retention-days: 14

@@ -4,7 +4,10 @@ GO ?= go
 WEB := apps/web
 TEST_DATABASE_URL ?= postgres://droidfleet:droidfleet-dev@127.0.0.1:5432/droidfleet_test?sslmode=disable
 
-.PHONY: help env build build-go build-web test test-unit test-race web-test lint vet dev worker controlplane e2e load compose-up compose-down probe licensectl
+DESKTOP := apps/desktop
+DESKTOP_OUT := $(DESKTOP)/build
+
+.PHONY: desktop-web desktop-linux desktop-windows desktop-macos desktop-selftest help env build build-go build-web test test-unit test-race web-test lint vet dev worker controlplane e2e load compose-up compose-down probe licensectl
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed 's/:.*##/\t/' | sort
@@ -65,3 +68,23 @@ compose-down: ## Stop the Compose stack (volumes are kept)
 	docker compose -f infra/compose/docker-compose.yml --env-file .env down
 
 licensectl: build-go ## Build the entitlement signing tool
+
+# ---- DroidFleet Desktop (ADR 0006). Phase 1: mock engine only. ----
+desktop-web: build-web ## Copy the production web UI into the desktop app
+	@find $(DESKTOP)/frontend/dist -mindepth 1 ! -name .gitkeep -delete
+	cp -R $(WEB)/dist/. $(DESKTOP)/frontend/dist/
+
+desktop-linux: ## Build the desktop app for Linux (needs libwebkit2gtk-4.1-dev; dev/CI only, not a v1 platform)
+	cd $(DESKTOP) && CGO_ENABLED=1 $(GO) build -tags desktop,production,webkit2_41 -trimpath -ldflags "-s -w" -o build/droidfleet-desktop .
+
+desktop-windows: ## Cross-compile the desktop app for Windows x64 (no cgo needed)
+	cd $(DESKTOP) && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -tags desktop,production -trimpath -ldflags "-s -w -H windowsgui" -o build/droidfleet-desktop.exe .
+
+desktop-macos: ## Build the desktop app on macOS (Apple Silicon; needs Xcode command line tools)
+	cd $(DESKTOP) && CGO_ENABLED=1 CGO_CFLAGS="-mmacosx-version-min=13.0" \
+		CGO_LDFLAGS="-framework UniformTypeIdentifiers -mmacosx-version-min=13.0" \
+		$(GO) build -tags desktop,production -trimpath -ldflags "-s -w" -o build/droidfleet-desktop .
+	./scripts/desktop-macos-bundle.sh $(DESKTOP_OUT)/droidfleet-desktop
+
+desktop-selftest: ## Run the UI self-test of a built Linux desktop app under Xvfb
+	./scripts/desktop-selftest.sh $(DESKTOP_OUT)/droidfleet-desktop

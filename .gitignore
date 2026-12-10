@@ -19,3 +19,8 @@ services/vision/.venv/
 
 # Optional build CA for TLS-intercepting proxies (see infra/compose/docker-compose.yml)
 infra/compose/extra-ca.pem
+
+# Desktop app: the web UI is copied in at build time (make desktop-web); build outputs.
+apps/desktop/frontend/dist/*
+!apps/desktop/frontend/dist/.gitkeep
+apps/desktop/build/

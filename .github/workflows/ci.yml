@@ -34,6 +34,14 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # The desktop core downloads PostgreSQL from Maven Central on first start, and runners are sometimes
+      # refused. Share one checksum-verified archive across runs (localcore.PGCacheEnv).
+      - name: PostgreSQL archive cache for the desktop core
+        run: echo "DROIDFLEET_PG_CACHE=$RUNNER_TEMP/pgcache" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/pgcache
+          key: embedded-postgres-16.9.0-${{ runner.os }}-${{ runner.arch }}
       - name: Create non-superuser test role and database
         env:
           PGPASSWORD: ci-superuser

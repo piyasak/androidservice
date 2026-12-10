@@ -1,6 +1,8 @@
 # ADR 0006: DroidFleet Desktop, a local VM-style application for macOS and Windows
 
 Status: **Proposed. Awaiting review; gate conditions to be set by the reviewer (see §9).** Date: 2026-12-10.
+Owner decisions recorded 2026-12-10: Apple Silicon only on macOS, 16 GB RAM minimum, no team mode in v1 (§7).
+Phase 1 implemented on the owner's instruction (2026-12-10). It is not yet signed off: see §10. The gates in §9 are still to be set.
 Supersedes: none. Amends: PRD §2–§3 (deployment model) once accepted. Relates to: ADR 0001 (adapters),
 ADR 0003 (queue), ADR 0004 (streaming).
 
@@ -21,8 +23,8 @@ or a Windows PC with virtualization enabled. The product owner's requirements fo
 Build **DroidFleet Desktop**: a single installable application that manages Android instances on the
 local machine, the way a VM manager manages virtual machines. You can create, start, stop, snapshot and
 clone instances, view and control them in windows or a grid, and record and run workflows across them.
-The existing server product stays. A desktop install can **optionally join a team server as a worker**
-(phase 5), so the server investment is reused rather than abandoned.
+The existing server product stays. Joining a team server as a worker is **not in v1** (owner decision,
+2026-12-10); it remains a possible later phase (phase 5), so the server investment is not abandoned.
 
 ## 3. Decision details
 
@@ -31,9 +33,12 @@ The existing server product stays. A desktop install can **optionally join a tea
 |---|---|---|
 | macOS 13+ on Apple Silicon (M1 or newer) | **Supported** | Primary performance target |
 | Windows 10/11 x64, virtualization enabled in firmware | **Supported** | |
-| macOS on Intel | Not in v1 | Works in principle (x86_64 + Hypervisor.framework); slower and hotter |
+| macOS on Intel | **Not supported** | Owner decision 2026-12-10: Apple Silicon only. Installer and host check refuse Intel Macs |
 | Windows on ARM | Not in v1 | Emulator support is limited |
 | Linux | Not in v1 | Already served by the server product with Redroid |
+
+**Minimum RAM: 16 GB** on both platforms (owner decision 2026-12-10). The host check refuses machines with
+less, and default profiles and capacity targets are set for 16 GB.
 
 ### 3.2 Android engine
 - **The official Android Emulator** is the primary engine. The `avd` adapter (probe-only today) becomes
@@ -78,7 +83,7 @@ before then.
 │   bus: in-memory                                                        │
 │   engines: avd (new) · adb · mock                                       │
 └────────────────────────────────────────────────────────────────────────┘
-          optional (phase 5): enroll as a worker of a team server (ADR 0003 protocol)
+          post-v1 only (phase 5): enroll as a worker of a team server (ADR 0003 protocol)
 ```
 - **Shell: Wails** (Go and the system WebView: WebKit on macOS, WebView2 on Windows). It reuses the Go
   backend and the Vue UI unchanged, with a small footprint.
@@ -130,7 +135,7 @@ before then.
 | 2 | `avd` engine: SDK download with licence acceptance, host checks (Hypervisor.framework / WHPX / AEHD), create/start/stop, golden snapshot and clone, app install, gRPC frames and input. **Measure capacity and start time.** | Owner's Mac and Windows PC |
 | 3 | Instance windows, grid view, multi-instance workflow runs, admission control, recorder in local mode | Owner's machines |
 | 4 | Installers (`.dmg` / `.msi`), auto-update, optional signing | Owner's machines |
-| 5 | Optional team mode: desktop enrolls as a worker of a team server | Both |
+| 5 | **Not in v1.** Team mode: desktop enrolls as a worker of a team server | Both; only if approved after v1 |
 
 ## 4. Alternatives considered
 | Option | Why not chosen |
@@ -169,11 +174,11 @@ Mac and Windows machines, either connected to the session or used to run the tes
 | D7 | Wails cross-compile from Linux for Windows does not work as expected | Build on the Windows machine or a CI Windows runner |
 
 ## 7. Open questions for the reviewer
-1. Do v1 testers include Intel Macs? This ADR assumes no.
-2. Is the minimum RAM to support 8 GB or 16 GB? It sets the default profile and the capacity targets.
+1. ~~Do v1 testers include Intel Macs?~~ **Answered 2026-12-10: no. Apple Silicon only.**
+2. ~~Is the minimum RAM to support 8 GB or 16 GB?~~ **Answered 2026-12-10: 16 GB minimum.**
 3. Should Linux desktop be in scope later, or stay server-only?
 4. What is the distribution channel (direct download, internal only, app stores)? It drives the signing timeline.
-5. Is team mode (phase 5) required for v1?
+5. ~~Is team mode (phase 5) required for v1?~~ **Answered 2026-12-10: no team mode in v1.**
 
 ## 8. Verification
 Each phase's results are recorded in PROGRESS.md the same way as now: exact command, real output summary,
@@ -186,8 +191,63 @@ machine model and RAM. Numbers from mock instances are never presented as emulat
 
 | Gate | Condition (reviewer to fill) | Suggested candidates |
 |---|---|---|
-| G0: ADR accepted | | Open questions in §7 answered; PRD amendment agreed |
+| G0: ADR accepted | | Remaining open questions in §7 (3 and 4) answered; PRD amendment agreed |
 | G1: Phase 1 done | | Desktop app launches on macOS and Windows; mock instance create/run workflow works; existing CI green; idle RAM of the app measured and recorded |
 | G2: Phase 2 done | | Real instance created, started and controlled on both platforms; cold-boot and snapshot-start times measured (p50/p95, n ≥ 20); max stable lite instances measured on the owner's machines |
 | G3: Phase 3 done | | Workflow runs on N real instances with recorded success rate; screen latency measured; admission control refuses when over capacity |
 | G4: Release | | Installers built; licence-acceptance flow verified; security review of local mode (no open UI port, loopback-only listeners, token checks) done |
+
+## 10. Implementation status
+
+### Phase 1 (mock engine): implemented 2026-12-10, awaiting owner review against G1
+
+| Part | Where |
+|---|---|
+| One-process core: embedded PostgreSQL, control plane in local mode, in-memory bus, in-process worker | `services/control-plane/localcore` |
+| Local-mode hooks: owner bootstrap, `local_mode` and `ws_base` in `/auth/config`, password login refused | `services/control-plane/internal/server/local.go`, `h_auth.go` |
+| UI local mode: no login; tenancy, worker enrollment, billing and members hidden | `apps/web` |
+| Wails shell: startup splash, single-instance lock, `--selftest` | `apps/desktop` (separate Go module) |
+| Builds and self-test on macOS, Windows and Linux runners | `.github/workflows/desktop.yml`, `make desktop-*` |
+
+**Decisions taken while building, and deviations from this ADR:**
+- **Wails v2 (v2.17.2), not v3.** v2 is the mature line.
+- **WebSockets go through the loopback listener allowed by §3.5.** The Wails v2 asset server does not
+  support WebSockets, so live streams and tenant events use a loopback listener.
+  - It binds `127.0.0.1` on a random port.
+  - It serves only `/api/v1/stream` and `/api/v1/events`.
+  - It requires `Host` to equal the listener address and `Origin` to be the webview (`wails`,
+    `wails.localhost`).
+  - Both endpoints still need their existing single-use tickets.
+  - The UI CSP allows `connect-src` to exactly that address.
+  - All other API traffic stays in-process.
+- **Embedded PostgreSQL** comes from `fergusstrange/embedded-postgres`. Binaries are the zonky builds,
+  downloaded from Maven Central on first launch and cached in the data directory; they are not bundled.
+  - The PostgreSQL License permits this.
+  - The download is checked against the published SHA-256 when available.
+  - The control plane connects as a `NOSUPERUSER NOBYPASSRLS` role, so row-level security still applies.
+  - Only the core knows the superuser password.
+  - The library runs `initdb` and `pg_ctl` itself, with argv arrays and no shell. This is a third-party
+    exception to the `execx` rule. Our own call (stopping a stale server) goes through `execx`.
+- **Secrets are in `local-secrets.json`, mode 0600.** These are the JWT key, the AES key for workflow
+  secrets and the database passwords. **Moving them into Keychain/DPAPI is still open and required for G4.**
+- The core refuses to run as root, because PostgreSQL will not initialise as root.
+- The worker now measures free disk on Windows. Host memory on macOS and Windows is **not yet measured**.
+  Admission control (phase 3) needs it.
+- **On Windows the core joins a kill-on-close Job Object** before starting PostgreSQL. Ending the app
+  without its shutdown (End task, a crash) therefore also ends PostgreSQL. On macOS and Linux, a server left
+  running is stopped at the next launch.
+- **First launch retries the PostgreSQL download**, and `DROIDFLEET_PG_CACHE` can point at a shared archive
+  cache, which CI uses. Downloading on first launch is a phase 1 shortcut: G4 should require PostgreSQL to be
+  bundled in the signed installer.
+
+**Evidence:** recorded in PROGRESS.md with the exact commands and outputs. On the GitHub runners (CI VMs,
+not the owner's hardware, one sample each, mock engine):
+
+| Runner | Self-test | Core start, fresh data dir | Idle memory after 30 s |
+|---|---|---|---|
+| macOS, Apple M1 (Virtual) | ok, 8/8 steps | 7.3 s | 493 MiB RSS |
+| Windows Server 2025 x64 | ok, 8/8 steps | 5.1 s | 627 MiB working set, 273 MiB private |
+| Linux x64 | ok, 8/8 steps | 2.3 s | 495 MiB PSS |
+
+### Phases 2–5
+Not started. Phase 2 needs the owner's Mac and Windows PC.

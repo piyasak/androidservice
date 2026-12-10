@@ -7,7 +7,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/piyasak/androidservice/packages/contracts"
 )
@@ -37,9 +36,8 @@ func Measure(dir string, reservePct int) contracts.Resources {
 			r.Load1, _ = strconv.ParseFloat(f[0], 64)
 		}
 	}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(dir, &st); err == nil {
-		r.DiskFreeMB = int(st.Bavail * uint64(st.Bsize) / (1 << 20))
+	if mb, ok := diskFreeMB(dir); ok {
+		r.DiskFreeMB = mb
 	}
 	r.SchedulableMemMB = r.MemTotalMB * (100 - reservePct) / 100
 	return r
