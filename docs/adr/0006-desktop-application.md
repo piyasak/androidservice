@@ -233,9 +233,21 @@ machine model and RAM. Numbers from mock instances are never presented as emulat
 - The core refuses to run as root, because PostgreSQL will not initialise as root.
 - The worker now measures free disk on Windows. Host memory on macOS and Windows is **not yet measured**.
   Admission control (phase 3) needs it.
+- **On Windows the core joins a kill-on-close Job Object** before starting PostgreSQL. Ending the app
+  without its shutdown (End task, a crash) therefore also ends PostgreSQL. On macOS and Linux, a server left
+  running is stopped at the next launch.
+- **First launch retries the PostgreSQL download**, and `DROIDFLEET_PG_CACHE` can point at a shared archive
+  cache, which CI uses. Downloading on first launch is a phase 1 shortcut: G4 should require PostgreSQL to be
+  bundled in the signed installer.
 
-**Evidence:** recorded in PROGRESS.md, with the exact commands and outputs, and the CI run for macOS and
-Windows.
+**Evidence:** recorded in PROGRESS.md with the exact commands and outputs. On the GitHub runners (CI VMs,
+not the owner's hardware, one sample each, mock engine):
+
+| Runner | Self-test | Core start, fresh data dir | Idle memory after 30 s |
+|---|---|---|---|
+| macOS, Apple M1 (Virtual) | ok, 8/8 steps | 7.3 s | 493 MiB RSS |
+| Windows Server 2025 x64 | ok, 8/8 steps | 5.1 s | 627 MiB working set, 273 MiB private |
+| Linux x64 | ok, 8/8 steps | 2.3 s | 495 MiB PSS |
 
 ### Phases 2–5
 Not started. Phase 2 needs the owner's Mac and Windows PC.

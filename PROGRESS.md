@@ -15,7 +15,7 @@ actually returned. Nothing here was extrapolated from mock results to real hardw
 | S4 | Multi-node, monitoring, capacity benchmark, failure recovery | **Partial**: monitoring verified live; recovery tested; benchmark is control-plane-only (mock); multiple workers tested in-process on one host, never across machines |
 | S5 | Tenant security, licensing, install docs, paid pilot | **Done except the paid pilot** (a business activity, not code) |
 | S6 | Optional AI, extra adapters, cloud billing | **Partial**: AI proposer with policy and approval is done; AVD/Cuttlefish are probe-only; no payment provider (none was approved) |
-| Desktop P1 | ADR 0006 phase 1: Wails shell, one-process core, embedded PostgreSQL, local mode, mock engine | **Implemented, awaiting owner review against G1**. Verified on Linux here; macOS and Windows evidence comes from the `Desktop` CI workflow (see below). No Android runs yet |
+| Desktop P1 | ADR 0006 phase 1: Wails shell, one-process core, embedded PostgreSQL, local mode, mock engine | **Implemented, awaiting owner review against G1**. Verified on Linux here, and in CI on macOS Apple Silicon and Windows x64 runners: core test, build, UI self-test and idle memory all pass (see below). No Android runs yet |
 
 Release readiness: **suitable for a mock-engine evaluation or demo and for a first real-hardware
 trial. Not production-ready.** See "Blockers and risks".
@@ -42,7 +42,7 @@ dev/CI build, not a v1 platform.
 
 | Command | Result |
 |---|---|
-| `go test -race -count=1 -v ./services/control-plane/localcore/`, run as a non-root user (initdb refuses root) | **2 PASS** (`TestDesktopCoreEndToEnd` 25.4 s, `TestStartRequiresDataDir`). See the checks below. |
+| `go test -race -count=1 -v ./services/control-plane/localcore/`, run as a non-root user (initdb refuses root) | **5 PASS** (`TestDesktopCoreEndToEnd` 25.3 s, `TestStartRequiresDataDir`, and 3 download-retry tests against a local 503 server). See the checks below. |
 | Go suite excluding localcore, `go test -race -count=1 -p 1` against local PostgreSQL | exit 0; **56 PASS, 0 FAIL, 0 SKIP**, same as before the change |
 | `make web-test` (vue-tsc, eslint, vitest) | typecheck OK, lint clean, **8 files / 26 tests passed** (2 new for `wsURL`) |
 | `make desktop-web && make desktop-linux` | built `droidfleet-desktop`, 23.2 MB |
@@ -72,14 +72,42 @@ The self-test steps run inside the webview: `ui_rendered`, with no password fiel
 `local_mode`; `events_websocket`; `worker_online`; `device_running` (engine `mock`); `app_installed`;
 `workflow_succeeded`; `live_frame`.
 
-**macOS (Apple Silicon) and Windows x64:** the `Desktop` workflow runs the same core test, build, self-test
-and idle-memory measurement on GitHub's runners. These are not the owner's machines. Results are recorded
-below once the run finishes.
+**macOS (Apple Silicon) and Windows x64, on GitHub's runners.** These are CI virtual machines, not the
+owner's Mac or PC. One run of the `Desktop` workflow on commit fd16426:
+https://github.com/piyasak/androidservice/actions/runs/48487677762
+
+Runners:
+- **macOS:** `macos-latest`, Apple M1 (Virtual), 7.0 GiB RAM, macOS 26.7.2, arm64.
+- **Windows:** `windows-latest`, Windows Server 2025 Datacenter 10.0.26100, 16.0 GiB RAM, x64.
+
+| Check | macOS Apple Silicon | Windows x64 |
+|---|---|---|
+| `go test -count=1 -v ./services/control-plane/localcore/` | **5 PASS** (`TestDesktopCoreEndToEnd` 7.3 s) | **5 PASS** (`TestDesktopCoreEndToEnd` 14.6 s) |
+| Build | `make desktop-macos`: unsigned `DroidFleet.app`, min macOS 13 | `make desktop-windows`: `droidfleet-desktop.exe`, no cgo |
+| `./scripts/desktop-selftest.sh` | **ok**: origin `wails://wails`, 8/8 steps in 3.1 s, core ready 8.7 s after launch | **ok**: origin `http://wails.localhost` (WebView2), 8/8 steps in 1.7 s, core ready 10.4 s after launch |
+| Core startup, fresh data dir (PostgreSQL download, initdb, migrations) | 7268 ms | 5108 ms |
+| Idle memory after 30 s, one sample | RSS: app 236 MiB, WebKit 106 MiB (2 processes), PostgreSQL 151 MiB (13 processes), **total 493 MiB**. macOS has no PSS, so RSS double-counts shared pages | Working set: app 94 MiB, WebView2 309 MiB (6 processes), PostgreSQL 224 MiB (13 processes), **total 627 MiB**. Private bytes total **273 MiB** |
+| PostgreSQL processes left after quitting | 0 | 0 after closing the window. **0 after a forced kill** (14 running before it), from the kill-on-close Job Object |
+
+The same run on the Linux runner: self-test ok (8/8 in 1.3 s), PSS total 495 MiB.
+
+These figures are one sample each on shared CI machines, with the mock engine. They are not a benchmark and
+say nothing about the owner's hardware or the Android Emulator. The macOS run reports 13 PostgreSQL processes
+because the measuring script was fixed: earlier runs counted only the postmaster.
+
+**Fixed while getting CI green:**
+- The macOS link failure: `UTType` was undefined until the build linked the `UniformTypeIdentifiers`
+  framework.
+- On Windows, PostgreSQL outlived an app that was killed. It is now stopped by a Job Object.
+- Maven Central sometimes refuses the PostgreSQL download from CI runners. First launch now retries, and CI
+  caches the archive (`DROIDFLEET_PG_CACHE`).
+- `npm audit signatures` failed on keyless provenance with npm 10. That step now uses npm 11.21.3.
 
 **Open items before release (G4):**
 - secrets into Keychain/DPAPI;
 - signing and notarization (needs approval);
-- host memory measurement on macOS and Windows (phase 3 admission control).
+- host memory measurement on macOS and Windows (phase 3 admission control);
+- bundling PostgreSQL in the installer instead of downloading it on first launch.
 
 ## Environment the evidence comes from
 - Linux x86-64 container with 4 vCPU and 15.7 GiB RAM, kernel 6.18.44, Go 1.26.0, Node 22, PostgreSQL 16.
