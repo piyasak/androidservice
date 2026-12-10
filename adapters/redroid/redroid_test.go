@@ -1,0 +1,165 @@
+package redroid
+
+// Contract tests with FAKE docker/adb executables. They verify argv construction, state parsing, the
+// loopback-only ADB policy and input sanitisation. They do NOT prove that Redroid boots on a real host.
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/piyasak/androidservice/adapters"
+	"github.com/piyasak/androidservice/adapters/execx"
+)
+
+const fakeDocker = `#!/bin/sh
+echo "docker $*" >> "$LOG"
+case "$1" in
+  info) echo "29.0"; exit 0 ;;
+  inspect)
+    [ -f "$STATE/created" ] || exit 1
+    if [ -f "$STATE/running" ]; then echo "running|$(cat $STATE/port)"; else echo "exited|$(cat $STATE/port)"; fi ;;
+  create)
+    for a in "$@"; do case "$a" in 127.0.0.1:*:5555) echo "$a" | cut -d: -f2 > "$STATE/port";; esac; done
+    touch "$STATE/created"; echo "cid" ;;
+  start) touch "$STATE/running" ;;
+  stop) rm -f "$STATE/running" ;;
+  rm) rm -f "$STATE/created" "$STATE/running" ;;
+  ps) [ -f "$STATE/created" ] && echo "dev1|$( [ -f $STATE/running ] && echo running || echo exited)" ;;
+esac
+`
+
+const fakeADB = `#!/bin/sh
+echo "adb $*" >> "$LOG"
+case "$*" in
+  connect*) echo "connected to $2" ;;
+  *getprop*) echo "1" ;;
+  *screencap*) cat "$STATE/screen.png" ;;
+  *uiautomator*) echo 'UI hierchary dumped to: /dev/tty'; echo '<?xml version="1.0"?><hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][720,1280]"><node resource-id="app:id/ok" text="OK" class="android.widget.Button" clickable="true" password="false" bounds="[10,20][110,70]"/></node></hierarchy>' ;;
+  *install*) echo "Success" ;;
+esac
+exit 0
+`
+
+func setup(t *testing.T) (*Adapter, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	_ = os.MkdirAll(state, 0o755)
+	logf := filepath.Join(dir, "log")
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		// execx strips the parent environment, so paths are baked into the fake scripts.
+		body = strings.ReplaceAll(strings.ReplaceAll(body, "$LOG", logf), "$STATE", state)
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 72, 128))
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	_ = os.WriteFile(filepath.Join(state, "screen.png"), buf.Bytes(), 0o644)
+	proc := filepath.Join(dir, "proc")
+	_ = os.MkdirAll(proc, 0o755)
+	_ = os.WriteFile(filepath.Join(proc, "filesystems"), []byte("nodev\tbinder\n"), 0o644)
+	r := &execx.Runner{Paths: map[string]string{"docker": write("docker", fakeDocker), "adb": write("adb", fakeADB)}, Timeout: 10 * time.Second}
+	// Forward the fake's env variables.
+	a := New(Options{DataDir: filepath.Join(dir, "data"), Runner: r, BootWait: 5 * time.Second, ProcRoot: proc, DevRoot: filepath.Join(dir, "dev")})
+	return a, logf, state
+}
+
+func TestMain(m *testing.M) {
+	os.Exit(m.Run())
+}
+
+var spec = adapters.Spec{CPUCores: 2, RAMMB: 2048, DiskGB: 8, Width: 720, Height: 1280, DPI: 320, ABI: "x86_64", AndroidVersion: "14", ImageRef: "redroid/redroid:14.0.0-latest"}
+
+func TestRedroidLifecycleContract(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	a, logf, _ := setup(t)
+	ctx := context.Background()
+	if c := a.Probe(ctx); !c.Supported && strings.Contains(strings.Join(c.Reasons, ";"), "binder") {
+		t.Fatalf("binder detection failed: %v", c.Reasons)
+	}
+	if _, err := a.Create(ctx, "dev1", spec); err != nil {
+		t.Fatal(err)
+	}
+	o, err := a.Start(ctx, "dev1")
+	if err != nil || o.State != adapters.StateRunning {
+		t.Fatal(o, err)
+	}
+	if !strings.HasPrefix(o.Endpoint, "127.0.0.1:") {
+		t.Fatalf("adb endpoint must be loopback: %s", o.Endpoint)
+	}
+	if err := a.Input(ctx, "dev1", adapters.InputEvent{Type: "text", Text: "hello world"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Input(ctx, "dev1", adapters.InputEvent{Type: "text", Text: "x; reboot"}); !errors.Is(err, adapters.ErrUnsupported) {
+		t.Fatalf("shell metacharacters must be refused, got %v", err)
+	}
+	tree, err := a.UITree(ctx, "dev1")
+	if err != nil || len(tree.Flatten()) < 3 || tree.Flatten()[2].ResourceID != "app:id/ok" {
+		t.Fatalf("ui tree parse: %v %+v", err, tree)
+	}
+	f, err := a.Screenshot(ctx, "dev1")
+	if err != nil || f.Width != 72 || f.ContentType != "image/png" {
+		t.Fatal(err, f.Width)
+	}
+	if err := a.InstallApp(ctx, "dev1", adapters.AppRef{Path: "/tmp/x.apk; rm -rf /"}); err == nil {
+		t.Fatal("unsafe apk path accepted")
+	}
+	if err := a.Snapshot(ctx, "dev1", "s1"); !errors.Is(err, adapters.ErrUnsupported) {
+		t.Fatal("snapshot must be explicitly unsupported")
+	}
+	if l, err := a.List(ctx); err != nil || len(l) != 1 {
+		t.Fatal(l, err)
+	}
+	if _, err := a.Stop(ctx, "dev1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Delete(ctx, "dev1"); err != nil {
+		t.Fatal(err)
+	}
+	log, _ := os.ReadFile(logf)
+	s := string(log)
+	for _, want := range []string{"docker create --name df-dev1 --privileged", "-p 127.0.0.1:", "--memory 2048m --cpus 2", "androidboot.redroid_width=720",
+		"adb -s 127.0.0.1:", "shell input text hello%sworld", "docker rm -f -v df-dev1"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("expected command fragment %q in log:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "0.0.0.0") {
+		t.Fatal("ADB must never be published on all interfaces")
+	}
+}
+
+func TestRedroidRejectsBadInputs(t *testing.T) {
+	a, _, _ := setup(t)
+	bad := spec
+	bad.ImageRef = "evil; rm -rf /"
+	if _, err := a.Create(context.Background(), "dev2", bad); !errors.Is(err, adapters.ErrInvalid) {
+		t.Fatalf("expected invalid image ref, got %v", err)
+	}
+	if _, err := a.Create(context.Background(), "--privileged", spec); !errors.Is(err, adapters.ErrInvalid) {
+		t.Fatal("flag-like ids must be rejected")
+	}
+}
+
+func TestProbeReportsMissingBinder(t *testing.T) {
+	a, _, _ := setup(t)
+	_ = os.WriteFile(filepath.Join(a.o.ProcRoot, "filesystems"), []byte("nodev\tproc\n"), 0o644)
+	c := a.Probe(context.Background())
+	if c.Supported || !strings.Contains(strings.Join(c.Reasons, ";"), "binder") {
+		t.Fatalf("expected unsupported due to binder: %+v", c)
+	}
+}

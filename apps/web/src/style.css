@@ -1,0 +1,41 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-surface: #f8fafc;
+  --color-panel: #ffffff;
+  --color-fg: #0f172a;
+  --color-muted: #64748b;
+  --color-line: #e2e8f0;
+  --color-brand: #0f766e;
+  --color-brand-fg: #ffffff;
+  --color-danger: #b91c1c;
+  --color-warn: #b45309;
+  --color-ok: #15803d;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-surface: #0b1120;
+    --color-panel: #111827;
+    --color-fg: #e5e7eb;
+    --color-muted: #94a3b8;
+    --color-line: #1f2937;
+    --color-brand: #14b8a6;
+    --color-brand-fg: #042f2e;
+    --color-danger: #f87171;
+    --color-warn: #fbbf24;
+    --color-ok: #4ade80;
+  }
+}
+
+@layer base {
+  :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+  input, select, textarea {
+    @apply rounded-md border border-line bg-panel px-2.5 py-1.5 text-sm text-fg;
+  }
+  label { @apply text-sm font-medium; }
+  table { @apply w-full text-sm; }
+  th { @apply text-left font-medium text-muted px-3 py-2 border-b border-line whitespace-nowrap; }
+  td { @apply px-3 py-2 border-b border-line align-top; }
+}

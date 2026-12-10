@@ -1,0 +1,40 @@
+groups:
+  - name: droidfleet
+    rules:
+      - alert: DroidFleetWorkerOffline
+        expr: sum(df_workers{status="offline"}) > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value }} worker(s) offline"
+          description: "Devices on offline workers are in state 'unknown'. See docs/runbooks/incident-worker-offline.md."
+      - alert: DroidFleetOutboxBacklog
+        expr: df_outbox_pending > 100
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Outbox backlog {{ $value }}"
+          description: "Jobs are not being published to NATS. Check NATS health and control-plane logs."
+      - alert: DroidFleetOperationFailures
+        expr: sum(rate(df_operations_total{status="failed"}[10m])) / clamp_min(sum(rate(df_operations_total[10m])), 0.001) > 0.2
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 20% of device operations failing"
+      - alert: DroidFleetLeaseExpirations
+        expr: increase(df_lease_expirations_total[15m]) > 5
+        labels: { severity: warning }
+        annotations:
+          summary: "Operation leases expiring (workers dying mid-operation?)"
+      - alert: DroidFleetAPIErrors
+        expr: sum(rate(df_http_requests_total{code=~"5.."}[5m])) > 0.1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Control plane returning 5xx"
+      - alert: DroidFleetControlPlaneDown
+        expr: up{job="droidfleet-controlplane"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Control plane scrape failing"

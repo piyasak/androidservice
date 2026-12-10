@@ -1,0 +1,21 @@
+.env
+.dev/
+/bin/
+/data/
+*.log
+node_modules/
+apps/web/dist/
+coverage/
+test-results/
+playwright-report/
+__pycache__/
+.venv/
+.pytest_cache/
+tests/load/results/*.json
+!tests/load/results/.gitkeep
+tests/e2e/node_modules/
+tests/e2e/test-results/
+services/vision/.venv/
+
+# Optional build CA for TLS-intercepting proxies (see infra/compose/docker-compose.yml)
+infra/compose/extra-ca.pem

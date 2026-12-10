@@ -1,0 +1,116 @@
+# PROGRESS — DroidFleet AI
+
+Last updated: 2026-12-09. Branch: `claude/awesome-lovelace-o2bic6`.
+The gate is PRD §13 "Definition of done". Each line below records what was actually run and what it
+actually returned. Nothing here was extrapolated from mock results to real hardware.
+
+## Summary
+
+| Stage | Scope (PRD §11) | Status |
+|---|---|---|
+| S0 | ADRs, threat model, host probe, repo, local Compose | **Done** |
+| S1 | Mock fleet end to end, auth, DB, worker protocol, UI | **Done** (mock engine) |
+| S2 | Real adapter + live control on one supported host | **Blocked on hardware**: the Redroid/ADB adapters are implemented and contract-tested with fake binaries; no KVM or binder host is available |
+| S3 | Recorder, editor, executor, synthetic app tests | **Done** (mock engine) |
+| S4 | Multi-node, monitoring, capacity benchmark, failure recovery | **Partial**: monitoring verified live; recovery tested; benchmark is control-plane-only (mock); multiple workers tested in-process on one host, never across machines |
+| S5 | Tenant security, licensing, install docs, paid pilot | **Done except the paid pilot** (a business activity, not code) |
+| S6 | Optional AI, extra adapters, cloud billing | **Partial**: AI proposer with policy and approval is done; AVD/Cuttlefish are probe-only; no payment provider (none was approved) |
+
+Release readiness: **suitable for a mock-engine evaluation or demo and for a first real-hardware
+trial. Not production-ready.** See "Blockers and risks".
+
+## Environment the evidence comes from
+- Linux x86-64 container with 4 vCPU and 15.7 GiB RAM, kernel 6.18.44, Go 1.26.0, Node 22, PostgreSQL 16.
+- `scripts/host-probe.sh`: `kvm=absent`, `binder=absent`, `bin.adb=missing`, `bin.emulator=missing`,
+  `bin.launch_cvd=missing`, `docker_daemon=reachable`. **Real Android cannot run on this host.**
+
+## Test evidence (latest runs, 2026-12-09)
+
+| Command | Result |
+|---|---|
+| `TEST_DATABASE_URL=postgres://…/droidfleet_test go test -race -count=1 -v ./adapters/... ./packages/... ./services/...` | exit 0; **56 PASS, 0 FAIL, 0 SKIP**; server integration package 53.3 s; no data races |
+| `make web-test` (vue-tsc, `eslint src --max-warnings 0`, vitest) | typecheck OK, lint 0 warnings, **8 files / 24 tests passed** |
+| `docker compose … build controlplane worker-mock` (includes `vite build`) | both images built |
+| `./scripts/smoke.sh` against the rebuilt Compose stack | `{"status":"succeeded","steps":15,"failed":[]}`, screenshot `image/jpeg 200`, viewer denied, **`SMOKE OK`** |
+| `npx playwright test --trace off` (tests/e2e) against the Compose stack | **7 passed (12.4 s)** |
+| `services/vision/.venv/bin/pytest -q` | **6 passed** |
+| `go vet` + `gofmt -l` (Go sources) | clean |
+| `openapi-spec-validator packages/contracts/openapi.yaml` | **OK** (OpenAPI 3.1) |
+| `TestOpenAPICoversRoutes` | 97 operations documented and routed, no drift |
+| `promtool check rules/config` (earlier run) | SUCCESS |
+| Prometheus (`--profile monitoring`) | target `droidfleet-controlplane` **up**; all 6 alert rules `health=ok`; `df_devices{engine="mock",state="running"}=1` after creating a device |
+| Grafana 12.1.0 | health OK; datasource `Prometheus` "Successfully queried"; dashboard "DroidFleet overview" provisioned; 9 of 12 panels return series, the other 3 are empty because there were no devices, 5xx responses or lease expiries at the time |
+| Backup/restore drill (docs/runbooks/backup-restore.md) | `pg_dump -Fc` plus artifact tar, then `pg_restore` into a scratch DB: 1.53 s; row counts identical; FORCE RLS preserved |
+
+The smoke run above shows 15 steps because the Compose database still holds the seed from before the
+`stop_app` step was added. A fresh database seeds 16 steps.
+
+## Requirements (PRD §5): acceptance evidence
+
+| ID | Status | Evidence (tests are in `services/control-plane/internal/server` unless noted) |
+|---|---|---|
+| F01 Worker enrollment/heartbeat/drain | Done | `TestEnrollmentTokenRules` (reused, unknown or expired token → 401; revoked → 401; viewer → 403), `TestHeartbeatLossMarksUnknownAndStopsScheduling`, `TestSnapshotCloneCleanTemplateAndDrain` (drained worker gets no placement) |
+| F02 Device lifecycle | Done (mock) | `TestDeviceLifecycle`, `TestIdempotencyKey`; delete requires `?confirm=<name>` (E2E typed confirmation) |
+| F03 Hardware profiles | Done | `adapters/mock` `TestRejectsUnsupportedSpecAndBadInput`; placement errors list every worker and its reasons; the UI shows requested vs actual |
+| F04 Grid + remote control | Done (mock) | `TestStreamingViewAndControl` (single-use tickets, view-only input refused, invalid keys rejected, rate limit), Playwright "live view streams frames and control taps the device" |
+| F05 App install/launch/stop | Done (mock) | `executor` `TestUnapprovedAppBlocked`; APK hash approval; `TestAIProposalsArePolicedAndNeedApproval` launches through operations |
+| F06 Record and playback | Done (mock) | web `recorder.spec.ts` (secret redaction), `/workflows/from-recording` covered in flows tests, studio replay in Playwright |
+| F07 Workflow graph | Done | `packages/contracts/workflow` `TestValidatorRejections`, `TestInputsAndRender`, `TestNodeSpecsCoverCatalogue` |
+| F08 Batch, scheduler, cancel | Done | `TestRunCancel`, `TestSchedulerFiresOnceAndRejectsDuplicates`, `TestStaleFencingAndLeaseExpiry`, `TestRunFinalisesUnderConcurrentCompletionAndSelfHeals`, `executor` `TestAssertionFailureAndNoUnsafeRetry`; plan concurrency limits in `TestEntitlementQuota` |
+| F09 Logs and metrics | Done | correlation ids on runs and operations; live Prometheus/Grafana check above; `TestReadEndpointsSweep` (metrics summary for all roles) |
+| F10 Tenant isolation/RBAC | Done | `TestRBACAndTenantIsolation` (API plus direct RLS checks), `TestCrossTenantWorkerCannotTouchOtherTenantOps`, cross-tenant artifact and stream session → 404, cross-tenant clone → 404 |
+| F11 Snapshot/clone | Done (mock) | `TestSnapshotCloneCleanTemplateAndDrain` (a device that used secrets → `not_clean_template`; must be stopped; clone restores, then starts), `adapters/mock` `TestSnapshotRestoreDropsSessionsAndPersistence` |
+| F12 Recovery | Done (mock) | `TestRecoveryQuarantine`, lease-expiry requeue versus `needs_reconciliation` in `TestStaleFencingAndLeaseExpiry` |
+| F13 AI interpretation | Done | `TestAIProposalsArePolicedAndNeedApproval` (feature flag; schema and policy rejection; approval required; double-approve → 409; audited), vision pytest |
+| F14 License/quota | Done (no payments) | `TestEntitlementQuota` (Community 10-device cap → 403 `quota_exceeded`; foreign-tenant or tampered entitlement → 422; admin lacks billing → 403) |
+| F15 Multi-node placement | Partial | capacity-aware placement, leases and drain are tested with several in-process workers on one host; no test across physical machines |
+
+## Benchmark (PRD §3, §10)
+`make load` (tests/load) runs on a dedicated database, entitlement key, control plane and mock
+worker, with `MOCK_BOOT_MS=300`. Result file: `tests/load/results/20261209T184715Z.json`.
+
+| devices | create→running p50/p95 | run wall | per-device run p50/p95 | ok/fail |
+|---|---|---|---|---|
+| 1 | 531/531 ms | 0.83 s | 54/54 ms | 1/0 |
+| 10 | 382/589 ms | 0.84 s | 236/243 ms | 10/0 |
+| 50 | 613/696 ms | 1.24 s | 825/873 ms | 50/0 |
+| 100 | 649/761 ms | 2.34 s | 998/1221 ms | 100/0 |
+
+**Mock devices only: these numbers measure control-plane overhead.** The PRD targets (100
+concurrent devices for 72 h, p95 startup ≤ 60 s, ≥ 98 % success, LAN latency ≤ 200 ms, wall power)
+are **unmeasured**. The first sweep found a real bug: a run stuck in `running` after concurrent
+completions. It is fixed in 527ee12, with a regression test that fails 3/3 without the fix.
+
+## Defects found and fixed this session (with the test that guards each)
+- Run finalisation race under concurrent device completions → `TestRunFinalisesUnderConcurrentCompletionAndSelfHeals`.
+- The demo workflow could not be re-run on the same device (app resumed at its home screen) → `stop_app` added first; covered by the same test (5 consecutive runs).
+- Metrics summary SQL had an ambiguous column (500 on the overview page) → `TestReadEndpointsSweep`.
+- Workflow detail lacked `published_version` (the UI Run button was disabled) → sweep plus Playwright.
+- Long-poll claim ignored client disconnect → body drained, so cancellation works.
+- README claimed login and stream-input rate limits that did not exist → implemented (`TestLoginIsRateLimited`, `TestKeyedLimiter`, stream burst check).
+- The backup runbook used the wrong superuser → found by the drill and fixed.
+
+## Blockers and risks (tracked)
+
+| # | Item | Type | Next step |
+|---|---|---|---|
+| B1 | No KVM/binder on the build host, so no real Android has run | Hardware | Provision a Linux host with binder (Redroid) or KVM; follow `docs/runbooks/worker-host-setup.md` §7 |
+| B2 | AVD and Cuttlefish adapters are probe-only | Scope | Implement once B1 is resolved |
+| B3 | Real capacity, 72 h soak and latency targets unmeasured | Hardware | `make load` with a real engine on B1 hosts |
+| R1 | Redroid shares the host kernel (`--privileged`) | Security | Dedicate hosts per tenant; documented in README and runbook |
+| R2 | No SBOM, dependency scan or external pen test | Security | Add `govulncheck`, `npm audit` and an SBOM step to CI; schedule a pen test before a paid pilot |
+| R3 | Single control-plane instance, single-node NATS, no HA | Availability | No HA claims; documented |
+| R4 | Local auth has no MFA; rate limits are per instance | Security | Use `AUTH_MODE=supabase` or an IdP for production |
+| R5 | TLS is not built in | Deployment | Reverse proxy (install runbook) |
+| R6 | No first-owner bootstrap without demo seeding | Usability | Add a bootstrap CLI |
+| R7 | Restore drill did not boot a control plane on the restored DB | Ops | Full drill on staging |
+| R8 | Image and app licensing: no GMS assumed; approval gate exists | Legal | Review each image before approval |
+| R9 | No payment provider; no billing claims | Business | Only with explicit approval |
+
+## How to reproduce
+```bash
+make build && make test-race TEST_DATABASE_URL=postgres://droidfleet:…@127.0.0.1:5432/droidfleet_test?sslmode=disable
+make web-test
+make env && make compose-up && ./scripts/smoke.sh && make e2e
+make load
+```

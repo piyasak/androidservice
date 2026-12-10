@@ -1,0 +1,148 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go (vet, unit + PostgreSQL integration, race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci-superuser
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      # The integration tests assert row-level security, so the test role must NOT be a superuser
+      # or BYPASSRLS (a superuser silently bypasses RLS and the isolation tests would be meaningless).
+      TEST_DATABASE_URL: postgres://droidfleet:droidfleet-ci@127.0.0.1:5432/droidfleet_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Create non-superuser test role and database
+        env:
+          PGPASSWORD: ci-superuser
+        run: |
+          psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE droidfleet LOGIN PASSWORD 'droidfleet-ci' NOSUPERUSER NOBYPASSRLS" \
+            -c "CREATE DATABASE droidfleet_test OWNER droidfleet"
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l adapters packages services db tests)
+          if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
+      - name: go vet
+        run: go vet ./adapters/... ./packages/... ./services/... ./db/... ./tests/...
+      - name: Build binaries
+        run: |
+          go build -o bin/ ./services/control-plane/cmd/... ./services/worker/cmd/...
+          go build -o /dev/null ./tests/load/bench
+      - name: Test (race, integration)
+        run: go test -race -count=1 -p 1 ./adapters/... ./packages/... ./services/...
+
+  web:
+    name: Web (typecheck, lint, unit, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  vision:
+    name: Vision proposer (pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/vision
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: services/vision/requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  contracts-and-monitoring:
+    name: OpenAPI + Prometheus config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Validate OpenAPI spec
+        run: |
+          pip install openapi-spec-validator
+          openapi-spec-validator packages/contracts/openapi.yaml
+      - name: promtool check
+        run: |
+          docker run --rm -v "$PWD/infra/monitoring:/m:ro" --entrypoint promtool prom/prometheus:v3.5.0 check rules /m/alerts.yml
+          docker run --rm -v "$PWD/infra/monitoring:/m:ro" -w /m --entrypoint promtool prom/prometheus:v3.5.0 check config --syntax-only /m/prometheus.yml
+
+  e2e:
+    name: Compose stack (smoke + Playwright, mock engine)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [go, web]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate throwaway .env (random secrets, demo seed)
+        run: ./scripts/gen-env.sh
+      - name: Start stack
+        run: docker compose -f infra/compose/docker-compose.yml --env-file .env up -d --build --wait --wait-timeout 300
+      - name: Smoke test
+        run: |
+          set -a; . ./.env; set +a
+          BASE_URL=http://127.0.0.1:8080 ./scripts/smoke.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/e2e/package-lock.json
+      - name: Playwright
+        working-directory: tests/e2e
+        run: |
+          set -a; . ../../.env; set +a
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          BASE_URL=http://127.0.0.1:8080 npx playwright test --trace off
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose -f infra/compose/docker-compose.yml --env-file .env logs --no-color --tail 300
+      - name: Upload Playwright results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: tests/e2e/test-results
+          if-no-files-found: ignore
