@@ -81,7 +81,9 @@ desktop-windows: ## Cross-compile the desktop app for Windows x64 (no cgo needed
 	cd $(DESKTOP) && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -tags desktop,production -trimpath -ldflags "-s -w -H windowsgui" -o build/droidfleet-desktop.exe .
 
 desktop-macos: ## Build the desktop app on macOS (Apple Silicon; needs Xcode command line tools)
-	cd $(DESKTOP) && CGO_ENABLED=1 $(GO) build -tags desktop,production -trimpath -ldflags "-s -w" -o build/droidfleet-desktop .
+	cd $(DESKTOP) && CGO_ENABLED=1 CGO_CFLAGS="-mmacosx-version-min=13.0" \
+		CGO_LDFLAGS="-framework UniformTypeIdentifiers -mmacosx-version-min=13.0" \
+		$(GO) build -tags desktop,production -trimpath -ldflags "-s -w" -o build/droidfleet-desktop .
 	./scripts/desktop-macos-bundle.sh $(DESKTOP_OUT)/droidfleet-desktop
 
 desktop-selftest: ## Run the UI self-test of a built Linux desktop app under Xvfb
