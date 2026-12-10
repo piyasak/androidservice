@@ -1,6 +1,7 @@
 # ADR 0006: DroidFleet Desktop, a local VM-style application for macOS and Windows
 
 Status: **Proposed. Awaiting review; gate conditions to be set by the reviewer (see §9).** Date: 2026-12-10.
+Owner decisions recorded 2026-12-10: Apple Silicon only on macOS, 16 GB RAM minimum, no team mode in v1 (§7).
 Supersedes: none. Amends: PRD §2–§3 (deployment model) once accepted. Relates to: ADR 0001 (adapters),
 ADR 0003 (queue), ADR 0004 (streaming).
 
@@ -21,8 +22,8 @@ or a Windows PC with virtualization enabled. The product owner's requirements fo
 Build **DroidFleet Desktop**: a single installable application that manages Android instances on the
 local machine, the way a VM manager manages virtual machines. You can create, start, stop, snapshot and
 clone instances, view and control them in windows or a grid, and record and run workflows across them.
-The existing server product stays. A desktop install can **optionally join a team server as a worker**
-(phase 5), so the server investment is reused rather than abandoned.
+The existing server product stays. Joining a team server as a worker is **not in v1** (owner decision,
+2026-12-10); it remains a possible later phase (phase 5), so the server investment is not abandoned.
 
 ## 3. Decision details
 
@@ -31,9 +32,12 @@ The existing server product stays. A desktop install can **optionally join a tea
 |---|---|---|
 | macOS 13+ on Apple Silicon (M1 or newer) | **Supported** | Primary performance target |
 | Windows 10/11 x64, virtualization enabled in firmware | **Supported** | |
-| macOS on Intel | Not in v1 | Works in principle (x86_64 + Hypervisor.framework); slower and hotter |
+| macOS on Intel | **Not supported** | Owner decision 2026-12-10: Apple Silicon only. Installer and host check refuse Intel Macs |
 | Windows on ARM | Not in v1 | Emulator support is limited |
 | Linux | Not in v1 | Already served by the server product with Redroid |
+
+**Minimum RAM: 16 GB** on both platforms (owner decision 2026-12-10). The host check refuses machines with
+less, and default profiles and capacity targets are set for 16 GB.
 
 ### 3.2 Android engine
 - **The official Android Emulator** is the primary engine. The `avd` adapter (probe-only today) becomes
@@ -78,7 +82,7 @@ before then.
 │   bus: in-memory                                                        │
 │   engines: avd (new) · adb · mock                                       │
 └────────────────────────────────────────────────────────────────────────┘
-          optional (phase 5): enroll as a worker of a team server (ADR 0003 protocol)
+          post-v1 only (phase 5): enroll as a worker of a team server (ADR 0003 protocol)
 ```
 - **Shell: Wails** (Go and the system WebView: WebKit on macOS, WebView2 on Windows). It reuses the Go
   backend and the Vue UI unchanged, with a small footprint.
@@ -130,7 +134,7 @@ before then.
 | 2 | `avd` engine: SDK download with licence acceptance, host checks (Hypervisor.framework / WHPX / AEHD), create/start/stop, golden snapshot and clone, app install, gRPC frames and input. **Measure capacity and start time.** | Owner's Mac and Windows PC |
 | 3 | Instance windows, grid view, multi-instance workflow runs, admission control, recorder in local mode | Owner's machines |
 | 4 | Installers (`.dmg` / `.msi`), auto-update, optional signing | Owner's machines |
-| 5 | Optional team mode: desktop enrolls as a worker of a team server | Both |
+| 5 | **Not in v1.** Team mode: desktop enrolls as a worker of a team server | Both; only if approved after v1 |
 
 ## 4. Alternatives considered
 | Option | Why not chosen |
@@ -169,11 +173,11 @@ Mac and Windows machines, either connected to the session or used to run the tes
 | D7 | Wails cross-compile from Linux for Windows does not work as expected | Build on the Windows machine or a CI Windows runner |
 
 ## 7. Open questions for the reviewer
-1. Do v1 testers include Intel Macs? This ADR assumes no.
-2. Is the minimum RAM to support 8 GB or 16 GB? It sets the default profile and the capacity targets.
+1. ~~Do v1 testers include Intel Macs?~~ **Answered 2026-12-10: no. Apple Silicon only.**
+2. ~~Is the minimum RAM to support 8 GB or 16 GB?~~ **Answered 2026-12-10: 16 GB minimum.**
 3. Should Linux desktop be in scope later, or stay server-only?
 4. What is the distribution channel (direct download, internal only, app stores)? It drives the signing timeline.
-5. Is team mode (phase 5) required for v1?
+5. ~~Is team mode (phase 5) required for v1?~~ **Answered 2026-12-10: no team mode in v1.**
 
 ## 8. Verification
 Each phase's results are recorded in PROGRESS.md the same way as now: exact command, real output summary,
@@ -186,7 +190,7 @@ machine model and RAM. Numbers from mock instances are never presented as emulat
 
 | Gate | Condition (reviewer to fill) | Suggested candidates |
 |---|---|---|
-| G0: ADR accepted | | Open questions in §7 answered; PRD amendment agreed |
+| G0: ADR accepted | | Remaining open questions in §7 (3 and 4) answered; PRD amendment agreed |
 | G1: Phase 1 done | | Desktop app launches on macOS and Windows; mock instance create/run workflow works; existing CI green; idle RAM of the app measured and recorded |
 | G2: Phase 2 done | | Real instance created, started and controlled on both platforms; cold-boot and snapshot-start times measured (p50/p95, n ≥ 20); max stable lite instances measured on the owner's machines |
 | G3: Phase 3 done | | Workflow runs on N real instances with recorded success rate; screen latency measured; admission control refuses when over capacity |
