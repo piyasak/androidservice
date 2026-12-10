@@ -1,0 +1,70 @@
+name: Dependency scan
+
+# Known-vulnerability scanning for every dependency ecosystem in the repo. Runs on PRs and pushes
+# to main, and weekly, because new advisories appear without any code change.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: depscan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go (govulncheck)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          # Release images build with golang:1.26-alpine (latest 1.26 patch); scan the standard
+          # library at that same version rather than go.mod's minimum.
+          go-version: "1.26"
+          check-latest: true
+      - name: govulncheck
+        # Reports only vulnerabilities whose affected code is reachable from this module's call graph.
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./adapters/... ./packages/... ./services/... ./db/... ./tests/...
+
+  npm:
+    name: npm audit (${{ matrix.dir }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: [apps/web, tests/e2e]
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Known vulnerabilities (all dependencies, moderate and above)
+        run: npm audit --audit-level=moderate
+      - name: Registry signatures and provenance
+        run: npm audit signatures
+
+  python:
+    name: pip-audit (services/vision)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install pip-audit==2.10.1
+      - name: pip-audit
+        run: pip-audit -r services/vision/requirements-dev.txt --progress-spinner off
