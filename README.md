@@ -76,8 +76,10 @@ docker compose -f infra/compose/docker-compose.yml --env-file .env --profile ai 
 ```
 
 Compose creates the application role `droidfleet` as NOBYPASSRLS (`infra/compose/postgres-init.sh`).
-Every published port binds to 127.0.0.1. Behind a TLS-intercepting proxy, set
-`EXTRA_CA_FILE=/path/to/ca.pem` so image builds trust it.
+Every published port binds to 127.0.0.1. Behind a TLS-intercepting proxy,
+copy its CA to `infra/compose/extra-ca.pem` (gitignored) and set `EXTRA_CA_FILE=./extra-ca.pem` so image
+builds trust it. The file must be inside the repository: Compose builds through Buildx Bake, which
+refuses to read files outside the project.
 
 ## Demo workflow
 

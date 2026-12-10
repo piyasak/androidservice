@@ -109,9 +109,11 @@ services:
       - "127.0.0.1:3000:3000"
 
 # Optional CA bundle for builds behind a TLS-intercepting proxy (empty by default).
+# Keep the file inside the repository (e.g. EXTRA_CA_FILE=./extra-ca.pem, gitignored): Compose builds
+# through Buildx Bake, which refuses to read secret files outside the project without --allow.
 secrets:
   extra_ca:
-    file: ${EXTRA_CA_FILE:-/dev/null}
+    file: ${EXTRA_CA_FILE:-./extra-ca.empty}
 
 volumes:
   pg-data:

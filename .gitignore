@@ -16,3 +16,6 @@ tests/load/results/*.json
 tests/e2e/node_modules/
 tests/e2e/test-results/
 services/vision/.venv/
+
+# Optional build CA for TLS-intercepting proxies (see infra/compose/docker-compose.yml)
+infra/compose/extra-ca.pem
