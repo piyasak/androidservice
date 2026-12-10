@@ -1,6 +1,6 @@
 # PROGRESS — DroidFleet AI
 
-Last updated: 2026-12-09. Branch: `claude/awesome-lovelace-o2bic6`.
+Last updated: 2026-12-10. `main` is at `69d19ba` (PR #1 and PR #2 merged).
 The gate is PRD §13 "Definition of done". Each line below records what was actually run and what it
 actually returned. Nothing here was extrapolated from mock results to real hardware.
 
@@ -18,6 +18,19 @@ actually returned. Nothing here was extrapolated from mock results to real hardw
 
 Release readiness: **suitable for a mock-engine evaluation or demo and for a first real-hardware
 trial. Not production-ready.** See "Blockers and risks".
+
+## Repository and CI status (2026-12-10)
+
+| Item | State |
+|---|---|
+| PR #1: platform S0–S6, CI pipeline (`.github/workflows/ci.yml`) | Merged into `main` as `9824f96` (merge commit), pinned to head `5806339` after all 5 CI jobs passed |
+| PR #2: dependency scanning, Dependabot, ADR 0006 | Merged into `main` as `69d19ba` (merge commit), pinned to head `8a9f508` after all 9 checks passed |
+| CI on `8a9f508` (GitHub Actions) | **9/9 success**: Go (vet, unit + PostgreSQL integration, race); Web (typecheck, lint, unit, build); Vision (pytest); OpenAPI + Prometheus config; Compose stack (smoke + Playwright, mock engine); Go (govulncheck); npm audit (apps/web); npm audit (tests/e2e); pip-audit (services/vision) |
+| Dependency scanning (`.github/workflows/security.yml`) | Runs on every PR, on push to `main`, weekly (Mon 03:17 UTC) and on demand. Locally: `npm audit` reports 0 vulnerabilities in `apps/web` and `tests/e2e`; `pip-audit` is clean. `govulncheck` and `npm audit signatures` were not run locally (the sandbox cannot reach vuln.go.dev or the sigstore TUF CDN); they pass in CI |
+| Fixes from the first scan | `apps/web`: vitest → 5.1.2 plus scoped `js-beautify` overrides (8 dev-only advisories cleared; web tests still 24/24). `services/vision`: pytest → 9.0.3 for PYSEC-2026-1845 (vision tests still 6/6) |
+| Dependabot (`.github/dependabot.yml`) | Weekly updates for gomod, npm (`apps/web`, `tests/e2e`), pip, GitHub Actions and Docker; minor and patch updates grouped |
+| ADR 0006, DroidFleet Desktop (macOS + Windows, official Android Emulator) | **Proposed**. The §9 gate conditions (G0–G4) are for the reviewer to set. No desktop code exists, and none will be written until the ADR is accepted |
+| Remote branch `claude/awesome-lovelace-o2bic6` | Not deleted: the API delete was refused by the session proxy (403). The owner can delete it from the PR page |
 
 ## Environment the evidence comes from
 - Linux x86-64 container with 4 vCPU and 15.7 GiB RAM, kernel 6.18.44, Go 1.26.0, Node 22, PostgreSQL 16.
@@ -106,6 +119,7 @@ completions. It is fixed in 527ee12, with a regression test that fails 3/3 witho
 | R7 | Restore drill did not boot a control plane on the restored DB | Ops | Full drill on staging |
 | R8 | Image and app licensing: no GMS assumed; approval gate exists | Legal | Review each image before approval |
 | R9 | No payment provider; no billing claims | Business | Only with explicit approval |
+| D1 | Desktop direction (ADR 0006) not yet decided | Decision | Owner reviews the ADR and fills in the §9 gate conditions; Phase 1 starts only after acceptance. A desktop host with HVF/WHPX would also give the first real-Android evidence (see B1) |
 
 ## How to reproduce
 ```bash
