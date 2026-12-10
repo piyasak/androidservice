@@ -11,7 +11,11 @@ if [[ "$(uname -s)" == "Linux" && -z "${DISPLAY:-}" ]]; then
 fi
 start=$(date +%s)
 set +e
-timeout 600 "${cmd[@]}"
+if command -v timeout >/dev/null; then
+  timeout 600 "${cmd[@]}"
+else # macOS has no GNU timeout
+  perl -e 'alarm shift; exec @ARGV' 600 "${cmd[@]}"
+fi
 code=$?
 set -e
 echo "exit=$code wall_s=$(( $(date +%s) - start ))"
