@@ -54,7 +54,12 @@ jobs:
       - name: Known vulnerabilities (all dependencies, moderate and above)
         run: npm audit --audit-level=moderate
       - name: Registry signatures and provenance
-        run: npm audit signatures
+        # The npm 10 bundled with Node 22 cannot verify keyless (Sigstore
+        # certificate) provenance attestations and fails with
+        # EMISSINGSIGNATUREKEY; npm 11 verifies them (npm/cli#9026).
+        # Pinned so the check itself does not drift. Still strict: any
+        # invalid or missing signature fails the job.
+        run: npx --yes npm@11.21.3 audit signatures
 
   python:
     name: pip-audit (services/vision)
