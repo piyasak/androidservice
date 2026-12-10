@@ -290,6 +290,12 @@ func (c *Core) serveWeb(w http.ResponseWriter, r *http.Request) {
 		name = "index.html" // SPA fallback
 		w.Header().Set("Cache-Control", "no-cache")
 	}
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	// connect-src allows the in-process API ('self') and exactly the loopback WebSocket listener.
+	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' ws://"+c.wsHost+
+		"; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
 	http.ServeFileFS(w, r, c.opts.WebFS, name)
 }
 

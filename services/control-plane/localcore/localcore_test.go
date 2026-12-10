@@ -156,6 +156,11 @@ func TestDesktopCoreEndToEnd(t *testing.T) {
 	if out := h.req(200, "GET", "/assets/app.js", nil); out["body"] != "console.log(1)" {
 		t.Fatalf("asset: %v", out)
 	}
+	rec := httptest.NewRecorder()
+	h.c.UIHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "connect-src 'self' ws://"+h.c.WSAddr()+";") || strings.Contains(csp, "ws:;") {
+		t.Fatalf("UI CSP must allow exactly the loopback WebSocket: %q", csp)
+	}
 
 	// The database role the control plane uses cannot bypass row-level security; PostgreSQL is loopback-only.
 	var super, bypass bool
