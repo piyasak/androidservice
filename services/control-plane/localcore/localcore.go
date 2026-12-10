@@ -53,7 +53,13 @@ type Options struct {
 	WebviewOrigins []string
 	// Logs receives embedded PostgreSQL output (default: DataDir/logs/postgres.log).
 	Logs io.Writer
+	// PGCacheDir holds the downloaded PostgreSQL archive (checksum-verified on download). Default: the
+	// PGCacheEnv variable if set (CI and development share one download that way), else DataDir/postgres/cache.
+	PGCacheDir string
 }
+
+// PGCacheEnv names the environment variable that overrides the PostgreSQL archive cache directory.
+const PGCacheEnv = "DROIDFLEET_PG_CACHE"
 
 // Core is a running desktop core.
 type Core struct {
@@ -125,7 +131,11 @@ func Start(ctx context.Context, o Options) (c *Core, err error) {
 			// Not fatal: the next launch still stops a server left behind (stopStale).
 			slog.Warn("PostgreSQL will outlive the app if it is killed", "err", err)
 		}
-		c.pg, err = startPG(ctx, o.DataDir, sec, c.opts.Logs)
+		cacheDir := o.PGCacheDir
+		if cacheDir == "" {
+			cacheDir = os.Getenv(PGCacheEnv)
+		}
+		c.pg, err = startPG(ctx, o.DataDir, cacheDir, sec, c.opts.Logs)
 		if err != nil {
 			return c, err
 		}

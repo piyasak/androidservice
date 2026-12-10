@@ -93,8 +93,12 @@ func startWithFetchRetry(ctx context.Context, ep *embeddedpostgres.EmbeddedPostg
 	}
 }
 
-func startPG(ctx context.Context, dir string, sec *localSecrets, logw io.Writer) (*embeddedPG, error) {
+// startPG starts the embedded server under dir. cacheDir, when set, replaces dir's own archive cache.
+func startPG(ctx context.Context, dir, cacheDir string, sec *localSecrets, logw io.Writer) (*embeddedPG, error) {
 	bin, data, run, cache := pgPaths(dir)
+	if cacheDir != "" {
+		cache = cacheDir
+	}
 	for _, d := range []string{bin, filepath.Dir(data), cache} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
