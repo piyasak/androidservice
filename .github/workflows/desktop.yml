@@ -152,7 +152,7 @@ jobs:
         run: |
           f="out/selftest-${{ runner.os }}.json"
           { echo "### Self-test: ${{ matrix.name }}"; echo '```json'; cat "$f" 2>/dev/null || echo "no report"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: desktop-${{ runner.os }}
