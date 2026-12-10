@@ -26,7 +26,7 @@ interface Member {
 const s = useSession()
 const roles: Role[] = ['owner', 'admin', 'operator', 'viewer', 'auditor']
 const tenant = useResource(() => api.get<TenantInfo>('/settings'))
-const users = useResource(() => api.get<{ items: Member[] }>('/users'))
+const users = useResource(() => (s.localMode ? Promise.resolve({ items: [] as Member[] }) : api.get<{ items: Member[] }>('/users')))
 const form = reactive({ artifact_retention_days: 14, ai_enabled: false, reserve_pct: 20 })
 watch(
   () => tenant.data.value,
@@ -90,7 +90,7 @@ const remove = useAction(async (u: Member) => {
         </form>
       </StateView>
     </Card>
-    <Card title="Members">
+    <Card v-if="!s.localMode" title="Members">
       <template #actions><Button v-if="s.can('user.manage')" size="sm" variant="primary" @click="showAdd = true">Add member</Button></template>
       <ErrorText :error="setRole.error.value ?? remove.error.value" class="mb-2" />
       <StateView :loading="users.loading.value" :error="users.error.value" :empty="!users.data.value?.items.length" @retry="users.reload()">

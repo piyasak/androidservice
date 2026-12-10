@@ -33,6 +33,19 @@ export function configureClient(src: TokenSource, unauthorized: () => void): voi
   onUnauthorized = unauthorized
 }
 
+// WebSocket base: same origin by default; the desktop app supplies a loopback ws:// base (ADR 0006).
+let wsBase: string | null = null
+
+export function setWsBase(base: string | null | undefined): void {
+  wsBase = base ? base.replace(/\/+$/, '') : null
+}
+
+export function wsURL(path: string, loc: Pick<Location, 'protocol' | 'host'> = location): string {
+  if (wsBase) return `${wsBase}${path}`
+  const proto = loc.protocol === 'https:' ? 'wss' : 'ws'
+  return `${proto}://${loc.host}${path}`
+}
+
 export function newIdempotencyKey(): string {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`

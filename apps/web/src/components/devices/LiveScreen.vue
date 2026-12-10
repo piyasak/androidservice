@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '@/api/client'
+import { api, wsURL } from '@/api/client'
 import type { Device } from '@/api/types'
 import { useSession } from '@/stores/session'
 import { parseFrame, toDeviceCoords, type FrameHeader } from '@/lib/frame'
@@ -43,8 +43,7 @@ async function connect(m: 'view' | 'control') {
   error.value = null
   try {
     const sess = await api.post<{ ws_path: string }>(`/devices/${props.device.id}/sessions`, { mode: m })
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    ws = new WebSocket(`${proto}://${location.host}${sess.ws_path}`)
+    ws = new WebSocket(wsURL(sess.ws_path))
     ws.binaryType = 'arraybuffer'
     ws.onmessage = (ev) => {
       if (typeof ev.data === 'string') return onText(ev.data)

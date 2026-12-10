@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, api, configureClient, qs } from './client'
+import { ApiError, api, configureClient, qs, setWsBase, wsURL } from './client'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -50,5 +50,17 @@ describe('api client', () => {
   it('builds query strings without empty values', () => {
     expect(qs({ a: 'x', b: '', c: undefined, d: 2 })).toBe('?a=x&d=2')
     expect(qs({})).toBe('')
+  })
+})
+
+describe('wsURL', () => {
+  afterEach(() => setWsBase(null))
+  it('uses the page origin by default', () => {
+    expect(wsURL('/api/v1/events?ticket=t', { protocol: 'https:', host: 'fleet.example' })).toBe('wss://fleet.example/api/v1/events?ticket=t')
+    expect(wsURL('/api/v1/stream', { protocol: 'http:', host: '127.0.0.1:8080' })).toBe('ws://127.0.0.1:8080/api/v1/stream')
+  })
+  it('uses the desktop loopback base when configured', () => {
+    setWsBase('ws://127.0.0.1:53111/')
+    expect(wsURL('/api/v1/stream?ticket=x', { protocol: 'wails:', host: 'wails' })).toBe('ws://127.0.0.1:53111/api/v1/stream?ticket=x')
   })
 })

@@ -1,5 +1,5 @@
 import { onBeforeUnmount } from 'vue'
-import { api } from '@/api/client'
+import { api, wsURL } from '@/api/client'
 
 export interface TenantEvent {
   type: string
@@ -18,8 +18,7 @@ async function connect(): Promise<void> {
   if (stopped) return
   try {
     const { ticket } = await api.post<{ ticket: string }>('/events/ticket')
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    socket = new WebSocket(`${proto}://${location.host}/api/v1/events?ticket=${encodeURIComponent(ticket)}`)
+    socket = new WebSocket(wsURL(`/api/v1/events?ticket=${encodeURIComponent(ticket)}`))
     socket.onopen = () => (retry = 0)
     socket.onmessage = (m) => {
       try {
