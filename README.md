@@ -161,6 +161,11 @@ curl -s localhost:8080/api/v1/devices -H "Authorization: Bearer $TOKEN" | jq '.i
 | `make load` | Control-plane benchmark with mock devices (see below). |
 | `cd services/vision && .venv/bin/pytest` | Vision proposer tests. |
 
+CI (`.github/workflows/ci.yml`) runs all of these on every pull request and on pushes to `main`:
+Go vet/build/race tests against PostgreSQL (as a non-superuser role so RLS is really exercised), the
+web checks and build, the vision tests, OpenAPI and promtool validation, and the Compose stack with
+the smoke test and Playwright (mock engine).
+
 Recorded results with exact commands are in [PROGRESS.md](PROGRESS.md).
 
 ## Benchmark status
