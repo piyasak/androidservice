@@ -66,6 +66,33 @@ func freeLoopbackPort() (uint32, error) {
 	return uint32(l.Addr().(*net.TCPAddr).Port), nil
 }
 
+// fetchAttempts bounds how often a first launch retries the PostgreSQL binary download (Phase 1 fetches
+// it from Maven Central; later phases bundle it). Var so tests can shorten it.
+var fetchAttempts, fetchBackoff = 4, 2 * time.Second
+
+// startWithFetchRetry starts PostgreSQL, retrying only while the binaries are not yet installed: a failure
+// before pg_ctl exists is a download or extract failure (for example a transient non-200 from the
+// repository), which is safe to retry because nothing has been initialised or started. Any failure once the
+// binaries are present (initdb, startup) is returned at once.
+func startWithFetchRetry(ctx context.Context, ep *embeddedpostgres.EmbeddedPostgres, binDir string) error {
+	wait := fetchBackoff
+	for attempt := 1; ; attempt++ {
+		err := ep.Start()
+		if err == nil {
+			return nil
+		}
+		if _, statErr := os.Stat(pgCtl(binDir)); statErr == nil || attempt >= fetchAttempts {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w (after %d attempts: %v)", ctx.Err(), attempt, err)
+		case <-time.After(wait):
+		}
+		wait *= 2
+	}
+}
+
 func startPG(ctx context.Context, dir string, sec *localSecrets, logw io.Writer) (*embeddedPG, error) {
 	bin, data, run, cache := pgPaths(dir)
 	for _, d := range []string{bin, filepath.Dir(data), cache} {
@@ -90,7 +117,7 @@ func startPG(ctx context.Context, dir string, sec *localSecrets, logw io.Writer)
 			"shared_buffers":          "32MB",
 		})
 	ep := embeddedpostgres.NewDatabase(cfg)
-	if err := ep.Start(); err != nil {
+	if err := startWithFetchRetry(ctx, ep, bin); err != nil {
 		return nil, fmt.Errorf("start embedded PostgreSQL: %w", err)
 	}
 	p := &embeddedPG{ep: ep, port: port, binDir: bin, dataDir: data,
