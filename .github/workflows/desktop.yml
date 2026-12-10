@@ -122,12 +122,23 @@ jobs:
           $lines += ("| **total** | | {0:N1} | {1:N1} |" -f $tw, $tp)
           $lines += ""
           $lines += "core startup (fresh data dir, includes PostgreSQL download and initdb): $startup ms; idle 30 s"
-          Stop-Process -Id $p.Id
-          Start-Sleep -Seconds 5
-          $lines += "postgres processes left after quit: " + @(Get-Process -Name postgres -ErrorAction SilentlyContinue).Count
+          function Wait-PgGone { for ($i = 0; $i -lt 40; $i++) { if (-not (Get-Process -Name postgres -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 500 }; @(Get-Process -Name postgres -ErrorAction SilentlyContinue).Count }
+          # Quit as a user does (WM_CLOSE to the window), so the app's shutdown stops PostgreSQL.
+          $graceful = $p.CloseMainWindow() -and $p.WaitForExit(30000)
+          if (-not $graceful) { Stop-Process -Id $p.Id -Force }
+          $left = Wait-PgGone
+          $lines += "postgres processes left after closing the window (graceful=$graceful): $left"
+          # End the app without its shutdown (End task / crash): the kill-on-close Job Object must stop PostgreSQL.
+          $p = Start-Process -FilePath $exe -ArgumentList @("-data-dir", $data) -PassThru
+          for ($i = 0; $i -lt 240; $i++) { if (@(Select-String -Path $log -Pattern "desktop core ready").Count -ge 2) { break }; Start-Sleep -Milliseconds 500 }
+          $before = @(Get-Process -Name postgres -ErrorAction SilentlyContinue).Count
+          Stop-Process -Id $p.Id -Force
+          $leftKilled = Wait-PgGone
+          $lines += "postgres processes after a forced kill: $before before, $leftKilled left"
           New-Item -ItemType Directory -Force out | Out-Null
           $lines | Tee-Object -FilePath "out/idle-mem-Windows.md" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
           $lines
+          if (-not $graceful -or $left -ne 0 -or $before -eq 0 -or $leftKilled -ne 0) { Write-Error "PostgreSQL outlived the app"; exit 1 }
       - name: Self-test report to summary
         if: always()
         run: |
