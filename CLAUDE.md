@@ -20,6 +20,7 @@ The product spec is `PRD.md`. Progress and evidence live in `PROGRESS.md`.
 
 ## Layout (PRD §12)
 - `apps/web` Vue 3 + TS + Vite + Tailwind UI
+- `apps/desktop` DroidFleet Desktop Wails shell (separate Go module; ADR 0006). Core is `services/control-plane/localcore`
 - `services/control-plane` Go API, scheduler, gateway, outbox relay
 - `services/worker` Go worker agent + workflow executor
 - `services/vision` optional Python FastAPI AI proposer
@@ -36,6 +37,8 @@ The product spec is `PRD.md`. Progress and evidence live in `PROGRESS.md`.
 - `make compose-up` — full stack in Docker Compose
 - `./scripts/smoke.sh` — curl/jq end-to-end check against a running stack (prints SMOKE OK)
 - `make load` — control-plane benchmark with MOCK devices (tests/load; isolated DB on :8090)
+- `make desktop-web desktop-linux|desktop-windows|desktop-macos` then `./scripts/desktop-selftest.sh <binary>` — desktop build + UI self-test
+  (localcore tests need a non-root user: initdb refuses root)
 - API changes: update `packages/contracts/openapi.yaml`; `TestOpenAPICoversRoutes` fails on drift
 
 ## Conventions

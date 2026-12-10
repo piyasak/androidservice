@@ -17,6 +17,7 @@ authorized to test.
 ## Contents
 - [Quick start (local)](#quick-start-local)
 - [Quick start (Docker Compose)](#quick-start-docker-compose)
+- [Desktop app (preview)](#desktop-app-preview)
 - [Demo workflow](#demo-workflow)
 - [Supported adapters](#supported-adapters)
 - [Architecture](#architecture)
@@ -80,6 +81,35 @@ Every published port binds to 127.0.0.1. Behind a TLS-intercepting proxy,
 copy its CA to `infra/compose/extra-ca.pem` (gitignored) and set `EXTRA_CA_FILE=./extra-ca.pem` so image
 builds trust it. The file must be inside the repository: Compose builds through Buildx Bake, which
 refuses to read files outside the project.
+
+## Desktop app (preview)
+DroidFleet Desktop ([ADR 0006](docs/adr/0006-desktop-application.md)) runs the whole product on one
+machine. Targets are macOS 13+ on Apple Silicon and Windows 10/11 x64, with 16 GB RAM minimum.
+
+**Phase 1 status: mock engine only. No Android runs yet; phase 2 adds the Android Emulator.**
+
+One process holds:
+- the Wails window;
+- an app-private PostgreSQL 16, downloaded on first launch from Maven Central (zonky embedded binaries),
+  listening on 127.0.0.1 only, with no Unix socket;
+- the control plane in local mode, with the in-memory bus;
+- the worker, connected over an in-memory transport.
+
+The UI is served in-process through the webview asset server, and no port is opened for it. There is one
+implicit owner and no login screen. Data is kept in `~/Library/Application Support/DroidFleet` on macOS
+and `%AppData%\DroidFleet` on Windows.
+
+```bash
+make desktop-web          # build the web UI into apps/desktop/frontend/dist
+make desktop-macos        # on a Mac (Xcode command line tools): apps/desktop/build/DroidFleet.app (unsigned)
+make desktop-windows      # cross-compiles apps/desktop/build/droidfleet-desktop.exe from any OS
+make desktop-linux        # dev/CI build only (needs libwebkit2gtk-4.1-dev)
+./scripts/desktop-selftest.sh apps/desktop/build/droidfleet-desktop   # UI self-test in the real webview
+```
+
+Unsigned builds need right-click → Open on macOS and show a SmartScreen warning on Windows. Signing is
+phase 4 and needs owner approval. The `Desktop` CI workflow builds the app and runs the self-test on
+GitHub's macOS (Apple Silicon), Windows and Linux runners.
 
 ## Demo workflow
 
@@ -209,6 +239,10 @@ Known limitations (tracked in [PROGRESS.md](PROGRESS.md)):
   penetration test exists yet.
 - Local auth has no MFA. Use `AUTH_MODE=supabase` (or put an IdP in front) for stronger auth.
 - Login rate limiting is in-process per instance.
+- Desktop app (phase 1): mock engine only. The secrets file is protected by file permissions only;
+  moving it into Keychain or DPAPI is required before release. Builds are unsigned. Embedded PostgreSQL
+  binaries are fetched from Maven Central on first launch and are checked against the published SHA-256
+  when one is available.
 
 ## Licensing and entitlements
 
@@ -231,7 +265,8 @@ marked license-reviewed and approved before devices can use it.
 
 ```
 apps/web                 Vue 3 UI
-services/control-plane   Go API, scheduler, gateway, outbox relay (+ cmd/licensectl)
+apps/desktop             DroidFleet Desktop (Wails shell; separate Go module)
+services/control-plane   Go API, scheduler, gateway, outbox relay (+ cmd/licensectl, localcore = desktop core)
 services/worker          Go worker agent + workflow executor
 services/vision          optional FastAPI AI proposer
 adapters/                runtime adapters (mock, redroid, adb, avd, cuttlefish), execx, adbx

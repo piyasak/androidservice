@@ -2,6 +2,7 @@
 
 Status: **Proposed. Awaiting review; gate conditions to be set by the reviewer (see §9).** Date: 2026-12-10.
 Owner decisions recorded 2026-12-10: Apple Silicon only on macOS, 16 GB RAM minimum, no team mode in v1 (§7).
+Phase 1 implemented on the owner's instruction (2026-12-10). It is not yet signed off: see §10. The gates in §9 are still to be set.
 Supersedes: none. Amends: PRD §2–§3 (deployment model) once accepted. Relates to: ADR 0001 (adapters),
 ADR 0003 (queue), ADR 0004 (streaming).
 
@@ -195,3 +196,46 @@ machine model and RAM. Numbers from mock instances are never presented as emulat
 | G2: Phase 2 done | | Real instance created, started and controlled on both platforms; cold-boot and snapshot-start times measured (p50/p95, n ≥ 20); max stable lite instances measured on the owner's machines |
 | G3: Phase 3 done | | Workflow runs on N real instances with recorded success rate; screen latency measured; admission control refuses when over capacity |
 | G4: Release | | Installers built; licence-acceptance flow verified; security review of local mode (no open UI port, loopback-only listeners, token checks) done |
+
+## 10. Implementation status
+
+### Phase 1 (mock engine): implemented 2026-12-10, awaiting owner review against G1
+
+| Part | Where |
+|---|---|
+| One-process core: embedded PostgreSQL, control plane in local mode, in-memory bus, in-process worker | `services/control-plane/localcore` |
+| Local-mode hooks: owner bootstrap, `local_mode` and `ws_base` in `/auth/config`, password login refused | `services/control-plane/internal/server/local.go`, `h_auth.go` |
+| UI local mode: no login; tenancy, worker enrollment, billing and members hidden | `apps/web` |
+| Wails shell: startup splash, single-instance lock, `--selftest` | `apps/desktop` (separate Go module) |
+| Builds and self-test on macOS, Windows and Linux runners | `.github/workflows/desktop.yml`, `make desktop-*` |
+
+**Decisions taken while building, and deviations from this ADR:**
+- **Wails v2 (v2.17.2), not v3.** v2 is the mature line.
+- **WebSockets go through the loopback listener allowed by §3.5.** The Wails v2 asset server does not
+  support WebSockets, so live streams and tenant events use a loopback listener.
+  - It binds `127.0.0.1` on a random port.
+  - It serves only `/api/v1/stream` and `/api/v1/events`.
+  - It requires `Host` to equal the listener address and `Origin` to be the webview (`wails`,
+    `wails.localhost`).
+  - Both endpoints still need their existing single-use tickets.
+  - The UI CSP allows `connect-src` to exactly that address.
+  - All other API traffic stays in-process.
+- **Embedded PostgreSQL** comes from `fergusstrange/embedded-postgres`. Binaries are the zonky builds,
+  downloaded from Maven Central on first launch and cached in the data directory; they are not bundled.
+  - The PostgreSQL License permits this.
+  - The download is checked against the published SHA-256 when available.
+  - The control plane connects as a `NOSUPERUSER NOBYPASSRLS` role, so row-level security still applies.
+  - Only the core knows the superuser password.
+  - The library runs `initdb` and `pg_ctl` itself, with argv arrays and no shell. This is a third-party
+    exception to the `execx` rule. Our own call (stopping a stale server) goes through `execx`.
+- **Secrets are in `local-secrets.json`, mode 0600.** These are the JWT key, the AES key for workflow
+  secrets and the database passwords. **Moving them into Keychain/DPAPI is still open and required for G4.**
+- The core refuses to run as root, because PostgreSQL will not initialise as root.
+- The worker now measures free disk on Windows. Host memory on macOS and Windows is **not yet measured**.
+  Admission control (phase 3) needs it.
+
+**Evidence:** recorded in PROGRESS.md, with the exact commands and outputs, and the CI run for macOS and
+Windows.
+
+### Phases 2–5
+Not started. Phase 2 needs the owner's Mac and Windows PC.

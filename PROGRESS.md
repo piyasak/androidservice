@@ -15,6 +15,7 @@ actually returned. Nothing here was extrapolated from mock results to real hardw
 | S4 | Multi-node, monitoring, capacity benchmark, failure recovery | **Partial**: monitoring verified live; recovery tested; benchmark is control-plane-only (mock); multiple workers tested in-process on one host, never across machines |
 | S5 | Tenant security, licensing, install docs, paid pilot | **Done except the paid pilot** (a business activity, not code) |
 | S6 | Optional AI, extra adapters, cloud billing | **Partial**: AI proposer with policy and approval is done; AVD/Cuttlefish are probe-only; no payment provider (none was approved) |
+| Desktop P1 | ADR 0006 phase 1: Wails shell, one-process core, embedded PostgreSQL, local mode, mock engine | **Implemented, awaiting owner review against G1**. Verified on Linux here; macOS and Windows evidence comes from the `Desktop` CI workflow (see below). No Android runs yet |
 
 Release readiness: **suitable for a mock-engine evaluation or demo and for a first real-hardware
 trial. Not production-ready.** See "Blockers and risks".
@@ -31,6 +32,54 @@ trial. Not production-ready.** See "Blockers and risks".
 | Dependabot (`.github/dependabot.yml`) | Weekly updates for gomod, npm (`apps/web`, `tests/e2e`), pip, GitHub Actions and Docker; minor and patch updates grouped |
 | ADR 0006, DroidFleet Desktop (macOS + Windows, official Android Emulator) | **Proposed**. The §9 gate conditions (G0–G4) are for the reviewer to set. No desktop code exists, and none will be written until the ADR is accepted |
 | Remote branch `claude/awesome-lovelace-o2bic6` | Not deleted: the API delete was refused by the session proxy (403). The owner can delete it from the PR page |
+
+## Desktop app, ADR 0006 phase 1 (2026-12-10)
+Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
+results say nothing about Android Emulator performance.
+
+**Here: Linux x86_64 container, WebKitGTK 2.52 under Xvfb, run as an unprivileged user.** Linux is a
+dev/CI build, not a v1 platform.
+
+| Command | Result |
+|---|---|
+| `go test -race -count=1 -v ./services/control-plane/localcore/`, run as a non-root user (initdb refuses root) | **2 PASS** (`TestDesktopCoreEndToEnd` 25.4 s, `TestStartRequiresDataDir`). See the checks below. |
+| Go suite excluding localcore, `go test -race -count=1 -p 1` against local PostgreSQL | exit 0; **56 PASS, 0 FAIL, 0 SKIP**, same as before the change |
+| `make web-test` (vue-tsc, eslint, vitest) | typecheck OK, lint clean, **8 files / 26 tests passed** (2 new for `wsURL`) |
+| `make desktop-web && make desktop-linux` | built `droidfleet-desktop`, 23.2 MB |
+| `make desktop-windows` (cross-compile) | built `droidfleet-desktop.exe`, 24.2 MB. **Not run here** |
+| `./scripts/desktop-selftest.sh apps/desktop/build/droidfleet-desktop` | **ok**: origin `wails://wails`, all 8 in-page steps passed in 1.6 s; core ready 4.6 s after launch on a fresh data dir |
+| Core startup, fresh data dir then same dir (4 launches) | 3931 ms cold (PostgreSQL download, initdb, migrations); warm 270, 277, 262 ms |
+| `scripts/desktop-idle-mem.sh`, 30 s idle after start, one sample | PSS: app 145 MiB, WebKit 270 MiB, PostgreSQL 48 MiB (13 processes), **total 463 MiB** (RSS total 792 MiB). The app process includes the GTK/WebKit UI process, so the Go core cannot be separated |
+| PostgreSQL processes left after the app quits | 0 |
+
+`TestDesktopCoreEndToEnd` checks:
+- local mode is advertised, and password login returns 400;
+- worker routes and `/metrics` return 404 through the UI handler;
+- the SPA fallback works;
+- the UI CSP's `connect-src` names exactly the loopback listener;
+- the database role is neither superuser nor BYPASSRLS;
+- PostgreSQL runs with `listen_addresses=127.0.0.1` and no Unix socket;
+- the embedded worker comes online;
+- a mock device starts, the synthetic app installs, and the demo workflow succeeds;
+- a JPEG live frame arrives over the loopback WebSocket from Origin `wails://wails`;
+- a foreign Origin gets 403, a missing Origin gets 403, a rebinding Host gets 403, and other paths on the
+  listener get 404;
+- `local-secrets.json` has mode 0600;
+- after a restart on the same data directory: the same owner, the device persists, the worker credential is
+  reused (1 worker), and the run is still recorded.
+
+The self-test steps run inside the webview: `ui_rendered`, with no password field and Workers/Usage hidden;
+`local_mode`; `events_websocket`; `worker_online`; `device_running` (engine `mock`); `app_installed`;
+`workflow_succeeded`; `live_frame`.
+
+**macOS (Apple Silicon) and Windows x64:** the `Desktop` workflow runs the same core test, build, self-test
+and idle-memory measurement on GitHub's runners. These are not the owner's machines. Results are recorded
+below once the run finishes.
+
+**Open items before release (G4):**
+- secrets into Keychain/DPAPI;
+- signing and notarization (needs approval);
+- host memory measurement on macOS and Windows (phase 3 admission control).
 
 ## Environment the evidence comes from
 - Linux x86-64 container with 4 vCPU and 15.7 GiB RAM, kernel 6.18.44, Go 1.26.0, Node 22, PostgreSQL 16.
@@ -119,7 +168,7 @@ completions. It is fixed in 527ee12, with a regression test that fails 3/3 witho
 | R7 | Restore drill did not boot a control plane on the restored DB | Ops | Full drill on staging |
 | R8 | Image and app licensing: no GMS assumed; approval gate exists | Legal | Review each image before approval |
 | R9 | No payment provider; no billing claims | Business | Only with explicit approval |
-| D1 | Desktop direction (ADR 0006) not yet accepted. Decided 2026-12-10: Apple Silicon only, 16 GB minimum, no team mode in v1 | Decision | Owner answers §7 questions 3 (Linux desktop) and 4 (distribution channel) and fills in the §9 gate conditions; Phase 1 starts only after acceptance. A desktop host with HVF/WHPX would also give the first real-Android evidence (see B1) |
+| D1 | ADR 0006 not yet accepted. Decided 2026-12-10: Apple Silicon only, 16 GB minimum, no team mode in v1. Phase 1 was built on the owner's instruction | Decision | Owner answers §7 questions 3 (Linux desktop) and 4 (distribution channel), sets the §9 gate conditions and reviews phase 1 against G1. Phase 2 needs the owner's Mac and Windows PC. A desktop host with HVF/WHPX would also give the first real-Android evidence (see B1) |
 
 ## How to reproduce
 ```bash
