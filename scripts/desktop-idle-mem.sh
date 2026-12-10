@@ -27,7 +27,12 @@ if [[ "$os" == "Linux" ]]; then
     echo "$c ${r:-0} ${s:-0}"
   done
 else
-  ps -U "$me" -o rss=,comm= | awk '{rss=$1; $1=""; sub(/^ +/,""); n=split($0,a,"/"); name=a[n]; gsub(/ /,"_",name); print name, rss, "-"}'
+  # PostgreSQL children retitle themselves ("postgres: checkpointer"), so ps comm does not name them
+  # "postgres"; pgrep matches the executable name, so classify those PIDs as postgres explicitly.
+  pg=" $(pgrep -u "$me" postgres | tr '\n' ' ')"
+  ps -U "$me" -o pid=,rss=,comm= | awk -v pg="$pg" '{pid=$1; rss=$2; $1=""; $2=""; sub(/^ +/,"");
+      if (index(pg, " " pid " ")) {print "postgres", rss, "-"; next}
+      n=split($0,a,"/"); name=a[n]; gsub(/ /,"_",name); print name, rss, "-"}'
 fi | awk '{k=$1; if (k ~ /WebKit|WebContent|Networking|GPU/) k="webview"; else if (k=="postgres") k="postgres"; else if (k ~ /^(droidfleet|DroidFleet)/) k="app"; else next;
           r[k]+=$2; if ($3!="-") s[k]+=$3; n[k]++}
      END {for (k in r) {ps = (k in s) ? sprintf("%.1f", s[k]/1024) : "n/a"; printf "| %s | %d | %.1f | %s |\n", k, n[k], r[k]/1024, ps; tr+=r[k]; ts+=s[k]}
