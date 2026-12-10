@@ -56,10 +56,26 @@ paths:
         content: {application/json: {schema: {type: object, required: [email, password], properties: {email: {type: string, format: email}, password: {type: string}}}}}
       responses:
         '200': {description: "token", content: {application/json: {schema: {type: object, properties: {access_token: {type: string}, token_type: {const: Bearer}, expires_at: {type: string, format: date-time}}}}}}
+        '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '429': {$ref: '#/components/responses/Error'}
   /api/v1/auth/config:
-    get: {tags: [auth], security: [], summary: "Auth mode and demo banner flags", responses: {'200': {$ref: '#/components/responses/Object'}}}
+    get:
+      tags: [auth]
+      security: []
+      summary: "Auth mode and demo banner flags"
+      responses:
+        '200':
+          description: "Auth configuration. local_mode and ws_base are present only in the desktop app (ADR 0006)."
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mode: {type: string, enum: [local, supabase]}
+                  version: {type: string}
+                  local_mode: {type: boolean, description: "Single-user desktop mode: no login screen, password login disabled"}
+                  ws_base: {type: string, description: "Loopback WebSocket base URL (ws://127.0.0.1:port) for live streams in the desktop app"}
   /api/v1/me:
     get:
       tags: [auth]

@@ -29,6 +29,7 @@ func (s *Server) acceptOpts() *websocket.AcceptOptions {
 			o.OriginPatterns = append(o.OriginPatterns, u)
 		}
 	}
+	o.OriginPatterns = append(o.OriginPatterns, s.cfg.WSOriginHosts...)
 	return o
 }
 

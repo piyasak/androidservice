@@ -39,6 +39,8 @@ type Config struct {
 	Concurrency    int
 	HeartbeatEvery time.Duration
 	Labels         map[string]string
+	// HTTPClient overrides the transport to the control plane (the desktop core uses an in-memory one).
+	HTTPClient *http.Client
 }
 
 // Agent is a running worker.
@@ -66,7 +68,11 @@ func New(cfg Config, runtimes map[string]adapters.Runtime, simulatedCapacityMB i
 	if cfg.ReservePct <= 0 {
 		cfg.ReservePct = 20
 	}
-	return &Agent{cfg: cfg, c: &Client{Base: cfg.ControlPlane, HTTP: newHTTP()}, runtimes: runtimes, simCapMB: simulatedCapacityMB,
+	hc := cfg.HTTPClient
+	if hc == nil {
+		hc = newHTTP()
+	}
+	return &Agent{cfg: cfg, c: &Client{Base: cfg.ControlPlane, HTTP: hc}, runtimes: runtimes, simCapMB: simulatedCapacityMB,
 		caps: map[string]adapters.Capabilities{}, runs: map[string]context.CancelFunc{}}
 }
 

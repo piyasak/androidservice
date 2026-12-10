@@ -94,6 +94,15 @@ func (s *Server) seedTenant(ctx context.Context, tx pgx.Tx, name, slug, domain, 
 			return "", err
 		}
 	}
+	if err := s.seedCatalog(ctx, tx, tid, true); err != nil {
+		return "", err
+	}
+	return tid, s.audit(ctx, tx, tid, "system", "seed", "tenant.seed", "tenant", tid, "success", "", map[string]any{"synthetic": true})
+}
+
+// seedCatalog adds the built-in profiles, mock images, synthetic test app, its synthetic secret and the
+// published demo workflow to a tenant. withRedroid also lists the (unapproved) Redroid image.
+func (s *Server) seedCatalog(ctx context.Context, tx pgx.Tx, tid string, withRedroid bool) error {
 	profiles := [][]any{
 		{"phone-small", 2, 2048, 8, 720, 1280, 320, "x86_64", "14"},
 		{"phone-large", 4, 4096, 16, 1080, 2400, 420, "x86_64", "14"},
@@ -102,57 +111,59 @@ func (s *Server) seedTenant(ctx context.Context, tx pgx.Tx, name, slug, domain, 
 	for _, p := range profiles {
 		if _, err := tx.Exec(ctx, `INSERT INTO device_profiles(tenant_id,name,cpu_cores,ram_mb,disk_gb,width,height,dpi,abi,android_version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 			append([]any{tid}, p...)...); err != nil {
-			return "", err
+			return err
 		}
 	}
 	images := [][]any{
 		{"mock-android-14-x86_64", "mock", "x86_64", "14", "builtin/mock", "Simulated runtime; no Android image is executed or redistributed.", true},
 		{"mock-android-14-arm64", "mock", "arm64-v8a", "14", "builtin/mock", "Simulated runtime; no Android image is executed or redistributed.", true},
-		{"redroid-14-x86_64", "redroid", "x86_64", "14", "redroid/redroid:14.0.0-latest",
-			"AOSP-based community image. Verify provenance, license and redistribution terms before approving. No GMS/Play.", false},
+	}
+	if withRedroid {
+		images = append(images, []any{"redroid-14-x86_64", "redroid", "x86_64", "14", "redroid/redroid:14.0.0-latest",
+			"AOSP-based community image. Verify provenance, license and redistribution terms before approving. No GMS/Play.", false})
 	}
 	for _, im := range images {
 		if _, err := tx.Exec(ctx, `INSERT INTO android_images(tenant_id,name,engine,abi,android_version,source_ref,license_note,approved) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
 			append([]any{tid}, im...)...); err != nil {
-			return "", err
+			return err
 		}
 	}
 	// Built-in synthetic test app (mock engine only).
 	artID := uuid.NewString()
 	size, sha, err := s.store.Put(artifacts.Key(tid, artID), strings.NewReader(string(mock.SyntheticAPK)), 1<<20)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if h := sha256.Sum256(mock.SyntheticAPK); hex.EncodeToString(h[:]) != sha {
-		return "", err
+		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO artifacts(id,tenant_id,kind,content_type,size_bytes,sha256,storage_key) VALUES ($1,$2,'apk','application/vnd.android.package-archive',$3,$4,$5)`,
 		artID, tid, size, sha, artifacts.Key(tid, artID)); err != nil {
-		return "", err
+		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO apps(tenant_id,package_name,version_name,sha256,size_bytes,artifact_id,approved,builtin) VALUES ($1,$2,'1.0.0',$3,$4,$5,true,true)`,
 		tid, mock.SyntheticPackage, sha, size, artID); err != nil {
-		return "", err
+		return err
 	}
 	// Synthetic credential for the synthetic app (random, encrypted at rest; not a real account).
 	val := auth.RandomToken("syn-", 9)
 	ct, nonce, err := s.box.Seal(tid, "synthetic-app-password", []byte(val))
 	if err != nil {
-		return "", err
+		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO secret_refs(tenant_id,name,ciphertext,nonce) VALUES ($1,'synthetic-app-password',$2,$3)`, tid, ct, nonce); err != nil {
-		return "", err
+		return err
 	}
 	g, err := workflow.Parse([]byte(workflow.SyntheticDemo))
 	if err != nil {
-		return "", err
+		return err
 	}
 	wfID, err := s.insertWorkflow(ctx, tx, tid, "", "Synthetic login and add items", "Demo workflow against the built-in synthetic test app (mock engine).", g)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE workflow_versions SET status='published', published_at=now() WHERE workflow_id=$1 AND version=1`, wfID); err != nil {
-		return "", err
+		return err
 	}
-	return tid, s.audit(ctx, tx, tid, "system", "seed", "tenant.seed", "tenant", tid, "success", "", map[string]any{"synthetic": true})
+	return nil
 }
