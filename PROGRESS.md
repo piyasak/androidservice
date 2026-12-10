@@ -98,7 +98,7 @@ completions. It is fixed in 527ee12, with a regression test that fails 3/3 witho
 | B2 | AVD and Cuttlefish adapters are probe-only | Scope | Implement once B1 is resolved |
 | B3 | Real capacity, 72 h soak and latency targets unmeasured | Hardware | `make load` with a real engine on B1 hosts |
 | R1 | Redroid shares the host kernel (`--privileged`) | Security | Dedicate hosts per tenant; documented in README and runbook |
-| R2 | No SBOM, dependency scan or external pen test | Security | Add `govulncheck`, `npm audit` and an SBOM step to CI; schedule a pen test before a paid pilot |
+| R2 | No SBOM or external pen test (dependency scanning now in CI) | Security | Add an SBOM step; schedule a pen test before a paid pilot |
 | R3 | Single control-plane instance, single-node NATS, no HA | Availability | No HA claims; documented |
 | R4 | Local auth has no MFA; rate limits are per instance | Security | Use `AUTH_MODE=supabase` or an IdP for production |
 | R5 | TLS is not built in | Deployment | Reverse proxy (install runbook) |

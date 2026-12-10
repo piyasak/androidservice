@@ -204,7 +204,9 @@ Known limitations (tracked in [PROGRESS.md](PROGRESS.md)):
 - The streaming transport is JPEG over WebSocket (no WebRTC). Latency has only been measured for mock devices.
 - Single control-plane instance; no HA. Embedded NATS is single-node.
 - TLS termination is expected at a reverse proxy (not built in).
-- No dependency scanning, SBOM or external penetration test has been run yet.
+- Dependencies are scanned in CI (`.github/workflows/security.yml`: govulncheck, npm audit and
+  signatures, pip-audit) on every PR and weekly, and Dependabot proposes updates. No SBOM or external
+  penetration test exists yet.
 - Local auth has no MFA. Use `AUTH_MODE=supabase` (or put an IdP in front) for stronger auth.
 - Login rate limiting is in-process per instance.
 
