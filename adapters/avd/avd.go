@@ -3,7 +3,8 @@
 //
 // The SDK, emulator and system images are not bundled: they live under SDKRoot, installed by the owner
 // after accepting Google's licences. Each device is an AVD named df-<id> stored under DataDir/avd, so the
-// adapter never touches the user's own AVDs. The emulator binds its console and ADB ports to loopback; no
+// adapter never touches the user's own AVDs. The adapter writes the AVD files itself, so neither
+// avdmanager nor Java is needed at run time. The emulator binds its console and ADB ports to loopback; no
 // gRPC port is opened. Device I/O goes through adbx with the serial emulator-<port>.
 package avd
 
@@ -31,7 +32,7 @@ import (
 type Options struct {
 	SDKRoot  string        // Android SDK root (default $ANDROID_SDK_ROOT, $ANDROID_HOME or ~/Library/Android/sdk)
 	DataDir  string        // adapter state: DataDir/avd holds the AVDs, DataDir/devices the metadata and logs
-	Runner   *execx.Runner // tests inject fake emulator/avdmanager/adb
+	Runner   *execx.Runner // tests inject fake emulator/adb
 	BootWait time.Duration // default 4 minutes (a first cold boot is slow)
 	GPU      string        // emulator -gpu mode (default "host"; "swiftshader_indirect" is the software fallback)
 	GOOS     string        // runtime.GOOS (tests override)
@@ -114,14 +115,9 @@ func New(o Options) *Adapter {
 		o.Ports = 5580
 	}
 	if o.Runner == nil {
-		avdm := "avdmanager"
-		if runtime.GOOS == "windows" {
-			avdm += ".bat"
-		}
-		o.Runner = execx.NewRunner([]string{"emulator", "avdmanager", "adb"}, map[string]string{
-			"emulator":   existing(filepath.Join(o.SDKRoot, "emulator", exe("emulator"))),
-			"adb":        existing(filepath.Join(o.SDKRoot, "platform-tools", exe("adb"))),
-			"avdmanager": existing(filepath.Join(o.SDKRoot, "cmdline-tools", "latest", "bin", avdm)),
+		o.Runner = execx.NewRunner([]string{"emulator", "adb"}, map[string]string{
+			"emulator": existing(filepath.Join(o.SDKRoot, "emulator", exe("emulator"))),
+			"adb":      existing(filepath.Join(o.SDKRoot, "platform-tools", exe("adb"))),
 		})
 		o.Runner.Timeout = 2 * time.Minute
 	}
@@ -187,9 +183,9 @@ func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 	default:
 		reasons = append(reasons, "unsupported host OS "+a.o.GOOS)
 	}
-	for _, b := range []string{"emulator", "avdmanager", "adb"} {
+	for _, b := range []string{"emulator", "adb"} {
 		if !a.o.Runner.Has(b) {
-			reasons = append(reasons, b+" not found (install the Android SDK: emulator, platform-tools, cmdline-tools)")
+			reasons = append(reasons, b+" not found (install the Android SDK packages emulator and platform-tools)")
 		}
 	}
 	vers := map[string]bool{}
@@ -341,13 +337,10 @@ func (a *Adapter) Create(ctx context.Context, id string, spec adapters.Spec) (ad
 	if err := os.MkdirAll(a.avdHome(), 0o700); err != nil {
 		return adapters.Observed{}, adapters.Errf(adapters.CodeInternal, "create", "avd dir: %v", err)
 	}
-	avdPath := filepath.Join(a.avdHome(), avdName(id)+".avd")
-	if _, err := a.o.Runner.Run(ctx, "avdmanager", "create", "avd", "--force", "-n", avdName(id), "-k", img, "-p", avdPath); err != nil {
+	if err := a.writeAVD(id, img, spec); err != nil {
 		_ = os.RemoveAll(a.devDir(id))
-		return adapters.Observed{}, adapters.Errf(adapters.CodeUnavailable, "create", "avdmanager: %v", err)
-	}
-	if err := a.writeConfig(filepath.Join(avdPath, "config.ini"), spec); err != nil {
-		return adapters.Observed{}, adapters.Errf(adapters.CodeInternal, "create", "config: %v", err)
+		a.removeAVD(id)
+		return adapters.Observed{}, adapters.Errf(adapters.CodeInternal, "create", "avd files: %v", err)
 	}
 	m := meta{ID: id, Port: port, Spec: spec, Image: img}
 	if err := a.writeMeta(m); err != nil {
@@ -356,40 +349,63 @@ func (a *Adapter) Create(ctx context.Context, id string, spec adapters.Spec) (ad
 	return adapters.Observed{ID: id, State: adapters.StateStopped, Spec: spec, Endpoint: serial(port)}, nil
 }
 
-// writeConfig sets the virtual hardware in the AVD's config.ini. Values are numbers we format ourselves.
-func (a *Adapter) writeConfig(path string, s adapters.Spec) error {
-	b, err := os.ReadFile(path)
-	if err != nil {
+// writeAVD writes <AVD home>/df-<id>.ini and df-<id>.avd/config.ini, as avdmanager would. Every value
+// is either a number formatted here or a part of an image id that reImage already validated.
+func (a *Adapter) writeAVD(id, img string, s adapters.Spec) error {
+	m := reImage.FindStringSubmatch(img)
+	api, tag, abi := m[1], m[2], m[3]
+	dir := filepath.Join(a.avdHome(), avdName(id)+".avd")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	set := map[string]string{
+	arch := map[string]string{"arm64-v8a": "arm64", "x86_64": "x86_64"}[abi]
+	playStore := "no"
+	if strings.Contains(tag, "playstore") {
+		playStore = "yes"
+	}
+	cfg := map[string]string{
+		"AvdId": avdName(id), "avd.ini.displayname": avdName(id), "avd.ini.encoding": "UTF-8",
+		"abi.type": abi, "hw.cpu.arch": arch, "target": "android-" + api,
+		"image.sysdir.1": "system-images/android-" + api + "/" + tag + "/" + abi + "/",
+		"tag.id":         tag, "tag.ids": tag, "PlayStore.enabled": playStore,
 		"hw.ramSize": strconv.Itoa(s.RAMMB), "hw.cpu.ncore": strconv.Itoa(s.CPUCores),
 		"hw.lcd.width": strconv.Itoa(s.Width), "hw.lcd.height": strconv.Itoa(s.Height), "hw.lcd.density": strconv.Itoa(s.DPI),
-		"hw.keyboard": "yes", "hw.audioInput": "no", "hw.audioOutput": "no", "hw.camera.back": "none", "hw.camera.front": "none",
-		"hw.gpu.enabled": "yes", "fastboot.forceColdBoot": "no", "fastboot.forceFastBoot": "yes",
+		"hw.initialOrientation": "portrait", "hw.mainKeys": "no", "hw.keyboard": "yes",
+		"hw.audioInput": "no", "hw.audioOutput": "no", "hw.camera.back": "none", "hw.camera.front": "none",
+		"hw.gpu.enabled": "yes", "hw.gpu.mode": "auto", "hw.sdCard": "no", "showDeviceFrame": "no",
+		"fastboot.forceColdBoot": "no", "fastboot.forceFastBoot": "yes", "firstboot.saveToLocalSnapshot": "yes",
+		"disk.dataPartition.size": "8G",
 	}
 	if s.DiskGB > 0 {
-		set["disk.dataPartition.size"] = strconv.Itoa(s.DiskGB) + "G"
+		cfg["disk.dataPartition.size"] = strconv.Itoa(s.DiskGB) + "G"
 	}
-	var out []string
-	for _, line := range strings.Split(string(b), "\n") {
-		k, _, ok := strings.Cut(line, "=")
-		if _, override := set[strings.TrimSpace(k)]; ok && override {
-			continue
-		}
-		if strings.TrimSpace(line) != "" {
-			out = append(out, line)
-		}
+	if err := writeINI(filepath.Join(dir, "config.ini"), cfg); err != nil {
+		return err
 	}
-	keys := make([]string, 0, len(set))
-	for k := range set {
+	return writeINI(filepath.Join(a.avdHome(), avdName(id)+".ini"),
+		map[string]string{"avd.ini.encoding": "UTF-8", "path": dir, "target": "android-" + api})
+}
+
+func writeINI(path string, kv map[string]string) error {
+	keys := make([]string, 0, len(kv))
+	for k := range kv {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	var b strings.Builder
 	for _, k := range keys {
-		out = append(out, k+"="+set[k])
+		b.WriteString(k + "=" + kv[k] + "\n")
 	}
-	return os.WriteFile(path, []byte(strings.Join(out, "\n")+"\n"), 0o600)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func (a *Adapter) removeAVD(id string) {
+	_ = os.RemoveAll(filepath.Join(a.avdHome(), avdName(id)+".avd"))
+	_ = os.Remove(filepath.Join(a.avdHome(), avdName(id)+".ini"))
 }
 
 // online reports whether adb sees the device as attached.
@@ -541,11 +557,7 @@ func (a *Adapter) Delete(ctx context.Context, id string) error {
 	if _, err := a.Stop(ctx, id); err != nil {
 		return err
 	}
-	if _, err := a.o.Runner.Run(ctx, "avdmanager", "delete", "avd", "-n", avdName(id)); err != nil {
-		// avdmanager refuses unknown AVDs; remove the files ourselves either way.
-		_ = os.RemoveAll(filepath.Join(a.avdHome(), avdName(id)+".avd"))
-		_ = os.Remove(filepath.Join(a.avdHome(), avdName(id)+".ini"))
-	}
+	a.removeAVD(id)
 	if err := os.RemoveAll(a.devDir(id)); err != nil {
 		return adapters.Errf(adapters.CodeInternal, "delete", "%v", err)
 	}

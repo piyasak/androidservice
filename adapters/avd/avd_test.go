@@ -1,6 +1,6 @@
 package avd
 
-// Contract tests with FAKE emulator/adb/avdmanager executables. They verify argv construction, state
+// Contract tests with FAKE emulator/adb executables. They verify argv construction, state
 // tracking, port allocation, config.ini writing and input validation. They do NOT prove that an emulator
 // boots; the spike and the integration test on a real host do that.
 
@@ -46,15 +46,6 @@ esac
 exit 0
 `
 
-const fakeAVDManager = `#!/bin/sh
-echo "avdmanager $*" >> "$LOG"
-if [ "$1 $2" = "create avd" ]; then
-  p=""; while [ $# -gt 0 ]; do [ "$1" = "-p" ] && p=$2; shift; done
-  mkdir -p "$p"; printf 'hw.ramSize=1536\nimage.sysdir.1=system-images/android-35/google_apis_playstore/arm64-v8a/\n' > "$p/config.ini"
-fi
-exit 0
-`
-
 type env struct {
 	a     *Adapter
 	log   string
@@ -86,8 +77,7 @@ func setup(t *testing.T, images ...string) env {
 	var buf bytes.Buffer
 	_ = png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 108, 240)))
 	_ = os.WriteFile(filepath.Join(state, "screen.png"), buf.Bytes(), 0o644)
-	r := &execx.Runner{Paths: map[string]string{"emulator": write("emulator", fakeEmulator), "adb": write("adb", fakeADB),
-		"avdmanager": write("avdmanager", fakeAVDManager)}, Timeout: 10 * time.Second}
+	r := &execx.Runner{Paths: map[string]string{"emulator": write("emulator", fakeEmulator), "adb": write("adb", fakeADB)}, Timeout: 10 * time.Second}
 	a := New(Options{SDKRoot: sdk, DataDir: filepath.Join(dir, "data"), Runner: r, BootWait: 10 * time.Second, GOOS: "darwin", GOARCH: "arm64"})
 	return env{a: a, log: logf, state: state, sdk: sdk}
 }
@@ -108,13 +98,15 @@ func TestAVDLifecycleContract(t *testing.T) {
 		t.Fatal(o, err)
 	}
 	cfg, _ := os.ReadFile(filepath.Join(e.a.avdHome(), "df-dev1.avd", "config.ini"))
-	for _, want := range []string{"hw.ramSize=4096", "hw.cpu.ncore=4", "hw.lcd.width=1080", "hw.lcd.height=2400", "hw.lcd.density=420", "image.sysdir.1="} {
-		if !strings.Contains(string(cfg), want+"") {
+	for _, want := range []string{"hw.ramSize=4096", "hw.cpu.ncore=4", "hw.lcd.width=1080", "hw.lcd.height=2400", "hw.lcd.density=420",
+		"image.sysdir.1=system-images/android-35/google_apis_playstore/arm64-v8a/", "PlayStore.enabled=yes", "hw.cpu.arch=arm64", "target=android-35"} {
+		if !strings.Contains(string(cfg), want+"\n") {
 			t.Fatalf("config.ini missing %q:\n%s", want, cfg)
 		}
 	}
-	if strings.Count(string(cfg), "hw.ramSize=") != 1 {
-		t.Fatalf("hw.ramSize must be replaced, not duplicated:\n%s", cfg)
+	ini, _ := os.ReadFile(filepath.Join(e.a.avdHome(), "df-dev1.ini"))
+	if !strings.Contains(string(ini), "path="+filepath.Join(e.a.avdHome(), "df-dev1.avd")+"\n") {
+		t.Fatalf("df-dev1.ini: %s", ini)
 	}
 	if o2, err := e.a.Create(ctx, "dev1", spec); err != nil || o2.Endpoint != o.Endpoint {
 		t.Fatal("create must be idempotent", o2, err)
@@ -147,11 +139,13 @@ func TestAVDLifecycleContract(t *testing.T) {
 	if _, err := e.a.Inspect(ctx, "dev1"); !errors.Is(err, adapters.ErrNotFound) {
 		t.Fatal("deleted device must be not_found", err)
 	}
+	if _, err := os.Stat(filepath.Join(e.a.avdHome(), "df-dev1.avd")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("delete must remove the AVD files")
+	}
 	b, _ := os.ReadFile(e.log)
 	s := string(b)
-	for _, want := range []string{"avdmanager create avd --force -n df-dev1 -k " + playImg + " -p ",
-		"emulator -avd df-dev1 -port 5580 -no-window -no-audio -no-boot-anim -gpu host -no-metrics",
-		"adb -s emulator-5580 emu kill", "adb -s emulator-5580 emu avd snapshot save golden", "avdmanager delete avd -n df-dev1"} {
+	for _, want := range []string{"emulator -avd df-dev1 -port 5580 -no-window -no-audio -no-boot-anim -gpu host -no-metrics",
+		"adb -s emulator-5580 emu kill", "adb -s emulator-5580 emu avd snapshot save golden"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %q in:\n%s", want, s)
 		}
