@@ -63,6 +63,12 @@ Gate run on the same Mac (2026-12-11), against a throwaway PostgreSQL 16 on 127.
 - Separate local-auth demo stack on 127.0.0.1:8090 with one mock worker: `./scripts/smoke.sh` printed `SMOKE OK` (device `engine:"mock"`, `is_mock:true`, seeded workflow 16 steps succeeded, viewer stop refused).
 - `make e2e BASE_URL=http://127.0.0.1:8090`: 7 passed (10.2s) after `npx playwright install chromium` (the browser was missing on this Mac).
 
+## Desktop app, ADR 0006 phase 2a: real Android on the owner's Mac (2026-12-11, on branch)
+Real Android 15 (Play Store image, arm64) runs through the new `avd` adapter on the owner's M3 Max (36 GB).
+Real emulator, through the adapter: cold boot 16.5 s; snapshot start n=20 p50 3.1 s, p95 3.2 s, max 4.1 s;
+screenshot 1080×2400; UI tree 34 nodes; all emulator sockets on loopback. Details and what is not done yet:
+[ADR 0006 §10](docs/adr/0006-desktop-application.md). Contract tests: `go test ./adapters/avd` (4 tests).
+
 ## Desktop app, ADR 0006 phase 1 (2026-12-10)
 Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
 results say nothing about Android Emulator performance.

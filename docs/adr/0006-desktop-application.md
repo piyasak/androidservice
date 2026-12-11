@@ -249,5 +249,20 @@ not the owner's hardware, one sample each, mock engine):
 | Windows Server 2025 x64 | ok, 8/8 steps | 5.1 s | 627 MiB working set, 273 MiB private |
 | Linux x64 | ok, 8/8 steps | 2.3 s | 495 MiB PSS |
 
-### Phases 2–5
-Not started. Phase 2 needs the owner's Mac and Windows PC.
+### Phase 2a (Mac): `avd` engine started 2026-12-11
+Owner's Mac: Apple M3 Max, 36 GB RAM, 14 cores, macOS 26.5.1. SDK under `~/Library/Android/sdk` (licences
+accepted by the owner): emulator 37.3.10, platform-tools 37.0.3, `system-images;android-35;google_apis_playstore;arm64-v8a`.
+- **Adapter** (`adapters/avd`): create (writes the AVD files itself, so no avdmanager or Java at run time),
+  headless start on a loopback console/ADB port pair, stop through the console (saves the quick-boot
+  snapshot), delete, install/launch/stop app, input, screenshot, UI tree, named snapshots. Contract tests
+  use fake binaries.
+- **Real emulator** (`AVD_INTEGRATION=1 AVD_BOOT_RUNS=20 go test -run Integration ./adapters/avd`), Pixel-size
+  1080×2400, 4 vCPU, 4 GB: cold boot 16.5 s; screenshot 1080×2400; UI tree 34 nodes; snapshot start
+  n=20 min 3.1 s, p50 3.1 s, p95 3.2 s, max 4.1 s. Within the 2–5 s estimate in §3.3.
+- **Spike script** (avdmanager-created AVD, same image): cold boot 21 s, Play Store package present, every
+  listening socket on 127.0.0.1 or ::1.
+- **Not yet:** gRPC frames (screenshots are polled through adb), golden snapshot cloning, capacity (max
+  stable instances), desktop wiring and first-launch SDK setup, Windows (2b).
+
+### Phases 2b–5
+Not started. Phase 2b needs the owner's Windows PC.
