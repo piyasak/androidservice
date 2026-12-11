@@ -68,6 +68,9 @@ Real Android 15 (Play Store image, arm64) runs through the new `avd` adapter on 
 Real emulator, through the adapter: cold boot 16.5 s; snapshot start n=20 p50 3.1 s, p95 3.2 s, max 4.1 s;
 screenshot 1080×2400; UI tree 34 nodes; all emulator sockets on loopback. Details and what is not done yet:
 [ADR 0006 §10](docs/adr/0006-desktop-application.md). Contract tests: `go test ./adapters/avd` (4 tests).
+The desktop app now offers real Android: through its own API a real device was created and cold-booted in
+17.6 s, streamed live frames, and restarted from its snapshot in 3.3 s. Full `make test` passes (17 packages);
+desktop self-test 8/8.
 
 ## Desktop app, ADR 0006 phase 1 (2026-12-10)
 Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
