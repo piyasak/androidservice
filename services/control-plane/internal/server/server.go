@@ -68,7 +68,7 @@ func New(cfg *config.Config, db *dbx.DB, b bus.Bus) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, db: db, bus: b, box: box, verifier: v,
-		issuer:  &auth.Issuer{Secret: cfg.JWTSecret, TTL: 15 * time.Minute, Supabase: cfg.SupabaseJWTSecret},
+		issuer:  &auth.Issuer{Secret: cfg.JWTSecret, TTL: 15 * time.Minute, Supabase: supabaseVerifier(cfg)},
 		store:   &artifacts.FS{Dir: cfg.ArtifactDir},
 		metrics: newMetrics(),
 		waiters: map[string]chan struct{}{},
@@ -390,7 +390,7 @@ func (s *Server) authenticate(r *http.Request) (User, error) {
 	if !ok || tok == "" {
 		return User{}, errUnauthorized
 	}
-	claims, supa, err := s.issuer.Verify(tok)
+	claims, supa, err := s.issuer.Verify(r.Context(), tok)
 	if err != nil {
 		return User{}, errUnauthorized
 	}
