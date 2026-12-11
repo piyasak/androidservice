@@ -19,7 +19,7 @@
     "@vue-flow/minimap": "^1.5.4",
     "pinia": "^3.0.4",
     "vue": "^3.5.47",
-    "vue-router": "^4.6.5"
+    "vue-router": "^5.6.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
