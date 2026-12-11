@@ -77,7 +77,7 @@ func run(dataDir, selftestOut string) int {
 	if selftestOut != "" {
 		app.selftest = newSelfTest(selftestOut)
 	}
-	err = wails.Run(&options.App{
+	opts := &options.App{
 		Title:            "DroidFleet",
 		Width:            1360,
 		Height:           860,
@@ -105,10 +105,15 @@ func run(dataDir, selftestOut string) int {
 				}
 			},
 		},
-		Mac:     &mac.Options{About: &mac.AboutInfo{Title: "DroidFleet", Message: "Android fleet on your Mac. Phase 1 preview: mock engine only."}},
+		Mac:     &mac.Options{About: &mac.AboutInfo{Title: "DroidFleet", Message: "Android fleet on your Mac. Preview: real Android through the Android Emulator, plus the mock engine."}},
 		Windows: &windows.Options{WebviewUserDataPath: filepath.Join(dataDir, "webview2")},
 		Linux:   &linux.Options{ProgramName: "droidfleet"},
-	})
+	}
+	if app.selftest != nil {
+		// The self-test uses its own data directory, so it must not hand over to a copy the user has open.
+		opts.SingleInstanceLock = nil
+	}
+	err = wails.Run(opts)
 	if err != nil {
 		slog.Error("wails", "err", err)
 		fmt.Fprintln(os.Stderr, "DroidFleet:", err)
