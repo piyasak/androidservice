@@ -66,7 +66,7 @@ func main() {
 		case adapters.EngineCuttlefish:
 			runtimes[e] = cuttlefish.New(cuttlefish.Options{HomeDir: filepath.Join(dataDir, "cuttlefish")})
 		case adapters.EngineAVD:
-			runtimes[e] = avd.New(avd.Options{})
+			runtimes[e] = avd.New(avd.Options{DataDir: filepath.Join(dataDir, "avd"), SDKRoot: env("ANDROID_SDK_ROOT", "")})
 		case adapters.EngineADB:
 			runtimes[e] = adb.New(adb.Options{AllowedSerials: strings.Split(env("ADB_ALLOWED_SERIALS", ""), ",")})
 		case "":
