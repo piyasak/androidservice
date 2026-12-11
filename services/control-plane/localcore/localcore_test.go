@@ -15,6 +15,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/piyasak/androidservice/services/control-plane/internal/server"
 )
 
 // The test runs the real embedded PostgreSQL (downloaded and cached on first use), the control plane in
@@ -185,9 +187,10 @@ func TestDesktopCoreEndToEnd(t *testing.T) {
 	h.workerOnline()
 	profile := h.findID("/api/v1/profiles", "name", "phone-small")
 	image := h.findID("/api/v1/images", "name", "mock-android-14-x86_64")
+	// Phase 2: besides mock images, only the built-in avd entry (real Android, downloaded by the owner).
 	for _, im := range items(h.req(200, "GET", "/api/v1/images", nil)) {
-		if im["engine"] != "mock" {
-			t.Fatalf("desktop catalog lists a non-mock image in phase 1: %v", im)
+		if im["engine"] != "mock" && (im["engine"] != "avd" || im["source_ref"] != server.AVDImageSourceRef) {
+			t.Fatalf("unexpected non-mock image in the desktop catalog: %v", im)
 		}
 	}
 	dev := h.req(202, "POST", "/api/v1/devices", map[string]any{"name": "desk-1", "profile_id": profile, "image_id": image, "start": true})

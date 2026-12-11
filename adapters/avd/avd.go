@@ -225,6 +225,10 @@ func contains(l []string, s string) bool {
 // the requested version (Play Store first, then Google APIs, then anything else).
 func (a *Adapter) image(spec adapters.Spec) (string, error) {
 	installed := a.installedImages()
+	if strings.HasPrefix(spec.ImageRef, "system-images/") {
+		// Catalog form: system-images/android-35/<tag>/<abi> (the catalog does not allow ';').
+		spec.ImageRef = strings.ReplaceAll(strings.TrimSuffix(spec.ImageRef, "/"), "/", ";")
+	}
 	if spec.ImageRef != "" {
 		if !reImage.MatchString(spec.ImageRef) {
 			return "", adapters.Errf(adapters.CodeInvalid, "create", "invalid system image id")
@@ -670,6 +674,25 @@ func (a *Adapter) Restore(ctx context.Context, id, snapshotID string) (adapters.
 		return adapters.Observed{}, adapters.Errf(adapters.CodeUnavailable, "restore", "load failed: %v %s", err, strings.TrimSpace(string(res.Stdout)))
 	}
 	return a.Inspect(ctx, id)
+}
+
+// StopAll stops every emulator this adapter started (for example when the desktop app quits).
+func (a *Adapter) StopAll(ctx context.Context) {
+	a.mu.Lock()
+	ids := make([]string, 0, len(a.proc))
+	for id := range a.proc {
+		ids = append(ids, id)
+	}
+	a.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			_, _ = a.Stop(ctx, id)
+		}(id)
+	}
+	wg.Wait()
 }
 
 // String describes the adapter for logs.

@@ -165,6 +165,15 @@ func TestAVDImageSelection(t *testing.T) {
 	if img, _ := e.a.image(s14); img != "system-images;android-34;google_apis;arm64-v8a" {
 		t.Fatalf("android 14: %q", img)
 	}
+	cat := spec
+	cat.ImageRef = "system-images/android-35/google_apis/arm64-v8a" // catalog form
+	if img, err := e.a.image(cat); err != nil || img != "system-images;android-35;google_apis;arm64-v8a" {
+		t.Fatalf("catalog form: %q %v", img, err)
+	}
+	cat.ImageRef = "system-images/android-35/../../etc/arm64-v8a"
+	if _, err := e.a.image(cat); !errors.Is(err, adapters.ErrInvalid) {
+		t.Fatalf("path tricks in the catalog form must be invalid: %v", err)
+	}
 	if got := e.a.Probe(context.Background()).AndroidVers; strings.Join(got, ",") != "14,15" {
 		t.Fatalf("versions: %v", got)
 	}

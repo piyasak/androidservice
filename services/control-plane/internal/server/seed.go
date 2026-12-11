@@ -128,6 +128,9 @@ func (s *Server) seedCatalog(ctx context.Context, tx pgx.Tx, tid string, withRed
 			return err
 		}
 	}
+	if err := s.ensureAVDCatalog(ctx, tx, tid); err != nil {
+		return err
+	}
 	// Built-in synthetic test app (mock engine only).
 	artID := uuid.NewString()
 	size, sha, err := s.store.Put(artifacts.Key(tid, artID), strings.NewReader(string(mock.SyntheticAPK)), 1<<20)
@@ -166,4 +169,23 @@ func (s *Server) seedCatalog(ctx context.Context, tx pgx.Tx, tid string, withRed
 		return err
 	}
 	return nil
+}
+
+// AVDImageSourceRef is the Android SDK system image the built-in avd catalog entry uses ('/' form of the
+// sdkmanager id; the avd adapter accepts both forms).
+const AVDImageSourceRef = "system-images/android-35/google_apis_playstore/arm64-v8a"
+
+// ensureAVDCatalog adds, if missing, a phone profile and an image record for real Android 15 on the
+// Android Emulator (Apple Silicon). The image is approved only in local (desktop) mode, where the owner
+// installed it; a server tenant's owner approves it in the catalog. Idempotent.
+func (s *Server) ensureAVDCatalog(ctx context.Context, tx pgx.Tx, tid string) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO device_profiles(tenant_id,name,cpu_cores,ram_mb,disk_gb,width,height,dpi,abi,android_version)
+		VALUES ($1,'phone-arm64',4,4096,8,1080,2400,420,'arm64-v8a','15') ON CONFLICT (tenant_id,name) DO NOTHING`, tid); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO android_images(tenant_id,name,engine,abi,android_version,source_ref,license_note,approved)
+		VALUES ($1,'android-15-google-play-arm64','avd','arm64-v8a','15',$2,$3,$4) ON CONFLICT (tenant_id,name) DO NOTHING`,
+		tid, AVDImageSourceRef, "Real Android 15 with Google Play (Android Emulator system image). Downloaded from Google by the owner under the Android SDK licence; not redistributed by DroidFleet.",
+		s.cfg.LocalMode)
+	return err
 }
