@@ -32,7 +32,7 @@ jobs:
       # dbx.Open must refuse this one (startup guard against roles that bypass RLS).
       TEST_UNSAFE_DATABASE_URL: postgres://postgres:ci-superuser@127.0.0.1:5432/droidfleet_test?sslmode=disable
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -72,7 +72,7 @@ jobs:
       run:
         working-directory: apps/web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -92,7 +92,7 @@ jobs:
       run:
         working-directory: services/vision
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -106,7 +106,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -125,7 +125,7 @@ jobs:
     timeout-minutes: 30
     needs: [go, web]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Generate throwaway .env (random secrets, demo seed)
         run: ./scripts/gen-env.sh
       - name: Start stack
