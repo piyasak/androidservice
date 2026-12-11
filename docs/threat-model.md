@@ -6,7 +6,7 @@ compromised worker host, untrusted screen content / AI output.
 
 | Threat | Vector | Mitigation (implemented unless noted) |
 |---|---|---|
-| Spoofing user | stolen/forged JWT | HS256 with server secret, 15 min expiry, membership lookup per request |
+| Spoofing user | stolen/forged JWT | HS256 with server secret, 15 min expiry, membership lookup per request; Supabase mode: JWKS-verified tokens with issuer/audience/role checks, invite-only linking by confirmed email |
 | Spoofing worker | stolen credential | hashed credential, expiry, revocation; worker scoped to one tenant; claims limited to own operations |
 | Tampering with jobs | replay/duplicate NATS messages | DB claim with SKIP LOCKED + fencing token; NATS is a hint only |
 | Cross-tenant access (API) | ID guessing | every query filters tenant_id + RLS; tests in `services/control-plane/internal/api/security_test.go` |
@@ -22,4 +22,5 @@ compromised worker host, untrusted screen content / AI output.
 | Entitlement forgery | editing license | Ed25519 signature verification server-side |
 
 Open gaps (tracked in PROGRESS.md): TLS termination is delegated to a reverse proxy (not bundled); no WebRTC;
-no external secret store (KMS/Vault) integration; no SBOM signing; Supabase mode untested live.
+no external secret store (KMS/Vault) integration; no SBOM signing; Supabase mode not yet tested against a live
+project (covered by tests with a local stand-in for Supabase Auth).

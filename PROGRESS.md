@@ -1,6 +1,7 @@
 # PROGRESS — DroidFleet AI
 
-Last updated: 2026-12-10. `main` is at `1d1f2f0` (PRs #1, #2, #14 and #15 merged).
+Last updated: 2026-12-11. `main` is at `8bb4c15` (PRs #1, #2, #14, #15 and #16 merged). Supabase auth work is on
+branch `claude/awesome-lovelace-o2bic6`, not merged (see "Supabase authentication and database").
 The gate is PRD §13 "Definition of done". Each line below records what was actually run and what it
 actually returned. Nothing here was extrapolated from mock results to real hardware.
 
@@ -28,6 +29,7 @@ trial. Not production-ready.** See "Blockers and risks".
 | PR #2: dependency scanning, Dependabot, ADR 0006 | Merged into `main` as `69d19ba` (merge commit), pinned to head `8a9f508` after all 9 checks passed |
 | PR #14: PROGRESS status update | Merged into `main` as `27c4f25` (merge commit), pinned to head `0dff38a` after all 9 checks passed |
 | PR #15: ADR 0006 owner decisions and desktop phase 1 | Merged into `main` as `1d1f2f0` (merge commit), pinned to head `c534dcb` after all 12 checks passed |
+| PR #16: README desktop run steps, PROGRESS update | Merged into `main` as `8bb4c15` (merge commit), pinned to head `b16fc30` after all 12 checks passed |
 | CI on `c534dcb` (GitHub Actions) | **12/12 success**: Go (vet, unit + PostgreSQL integration, race); Web (typecheck, lint, unit, build); Vision (pytest); OpenAPI + Prometheus config; Compose stack (smoke + Playwright, mock engine); Go (govulncheck); npm audit (apps/web); npm audit (tests/e2e); pip-audit (services/vision); Desktop (macOS Apple Silicon); Desktop (Windows x64); Desktop (Linux x64, dev only) |
 | Desktop workflow (`.github/workflows/desktop.yml`) | Runs on every PR and on push to `main`. On each OS: the core test, a build, the UI self-test in the real webview, and idle memory. On Windows it also checks that PostgreSQL stops after a normal quit and after a forced kill. The PostgreSQL archive is cached (`DROIDFLEET_PG_CACHE`) because Maven Central sometimes refuses runners |
 | Dependency scanning (`.github/workflows/security.yml`) | Runs on every PR, on push to `main`, weekly (Mon 03:17 UTC) and on demand. Locally: `npm audit` reports 0 vulnerabilities in `apps/web` and `tests/e2e`; `pip-audit` is clean. `govulncheck` and `npm audit signatures` were not run locally (the sandbox cannot reach vuln.go.dev or the sigstore TUF CDN); they pass in CI. `npm audit signatures` runs with npm 11.21.3, pinned, because npm 10 rejects keyless provenance (EMISSINGSIGNATUREKEY) |
@@ -35,6 +37,24 @@ trial. Not production-ready.** See "Blockers and risks".
 | Dependabot (`.github/dependabot.yml`) | Weekly updates for gomod, npm (`apps/web`, `tests/e2e`), pip, GitHub Actions and Docker; minor and patch updates grouped |
 | ADR 0006, DroidFleet Desktop (macOS + Windows, official Android Emulator) | **Proposed**, with owner decisions recorded: Apple Silicon only, 16 GB minimum, no team mode in v1. **Phase 1 is implemented and merged** on the owner's instruction (see below). Still open: §7 Q3 (Linux desktop), §7 Q4 (distribution channel), the §9 gate conditions (G0–G4), and the owner's review of phase 1 against G1 |
 | Remote branch `claude/awesome-lovelace-o2bic6` | Fast-forwarded to `main` after PR #15 and reused for this update. This session's proxy refuses branch deletion through both the API (403) and `git push --delete`, so the owner deletes it from the PR page after the last merge |
+
+## Supabase authentication and database (2026-12-11, on branch, not merged)
+Owner request: move authentication and the database to Supabase, on the free plan, with the security concerns
+addressed. Project setup was done through the Supabase MCP. Code changes are one commit each:
+
+| Item | What was done and checked |
+|---|---|
+| Supabase project | New free-plan project (ap-southeast-1, PostgreSQL 17.12). A second free project was paused at the owner's request (free plan: 2 active projects) |
+| Finding: `postgres` has `BYPASSRLS` | Queried `pg_roles`: Supabase's `postgres` role has `rolbypassrls = true`, so it would silently skip every RLS policy |
+| Dedicated role and schema | Migration `droidfleet_app_role_and_schema`: role `droidfleet` (NOSUPERUSER, NOBYPASSRLS, NOCREATEDB, NOCREATEROLE), private schema `droidfleet`, no access for `anon` / `authenticated` / `service_role` (not exposed through the Data API). Checked with `pg_roles` and `has_schema_privilege`. The role password is set by the owner in the dashboard; it was never in chat or the repo |
+| App migration on PG 17 | `0001_init.sql` dry-run on the project inside `BEGIN … ROLLBACK`: 31 tables, forced RLS on all 28 tenant tables; afterwards the trial schema did not exist |
+| Security advisor | `get_advisors(security)`: no findings |
+| `c746f5c` DB role guard | `dbx.Open` refuses a superuser or `BYPASSRLS` role (`ErrUnsafeRole`). Tested here with a BYPASSRLS role; CI sets `TEST_UNSAFE_DATABASE_URL` to its superuser |
+| `d5ce8c6` JWKS verification | ES256 / RS256 (≥ 2048 bits) / EdDSA from `<SUPABASE_URL>/auth/v1/.well-known/jwks.json`, cached, unknown-kid refetch limited to one per 30 s, last good set kept up to 1 h during an outage. Checks `iss`, `aud`, `role=authenticated`, `exp`, `iat`; refuses anon/service_role keys, anonymous sign-ins, `alg=none`, alg/key mismatches and HS256 unless the legacy secret is set. 17 rejection cases tested; removing the role check makes 4 of them fail |
+| `e93fa69` invite-only linking | First sign-in claims an invited (has a membership), enabled, unlinked user whose address Supabase Auth's `/auth/v1/user` reports as confirmed and whose id matches `sub`. Audited `auth.supabase_link`. Never creates users or memberships. Integration test with a stand-in for Supabase Auth: uninvited, unconfirmed, id mismatch, second claimant, removed membership and disabled user are all refused. Removing the confirmation or id check makes it fail |
+| `169d243` first-owner bootstrap | `controlplane -bootstrap-owner EMAIL -tenant-name … -tenant-slug …`, one-time, new account only, password from stdin in local mode. Tested in both modes and with the real binary against a fresh database |
+| `cd457e6` web sign-in | Password or emailed sign-in link (PKCE) through `@supabase/auth-js`, loaded only in supabase mode. `/auth/config` adds the URL and publishable key; CSP `connect-src` allows the Supabase origin only in that mode. Checked in Chromium against the control plane and a stand-in for Supabase Auth: uninvited refused with advice, wrong password, link request, owner sign-in, reload, sign-out; local mode unchanged. Web: typecheck, lint, 31/31 unit tests |
+| Not yet done | No run against the live project: this sandbox cannot reach `*.supabase.co` or open raw PostgreSQL connections. `npm audit signatures` for the new package was not run here (sigstore blocked); CI runs it. Next: the owner sets the role password, then starts the control plane with the session-pooler `DATABASE_URL` and the `SUPABASE_*` settings (install runbook) |
 
 ## Desktop app, ADR 0006 phase 1 (2026-12-10)
 Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
@@ -193,9 +213,9 @@ completions. It is fixed in 527ee12, with a regression test that fails 3/3 witho
 | R1 | Redroid shares the host kernel (`--privileged`) | Security | Dedicate hosts per tenant; documented in README and runbook |
 | R2 | No SBOM or external pen test (dependency scanning now in CI) | Security | Add an SBOM step; schedule a pen test before a paid pilot |
 | R3 | Single control-plane instance, single-node NATS, no HA | Availability | No HA claims; documented |
-| R4 | Local auth has no MFA; rate limits are per instance | Security | Use `AUTH_MODE=supabase` or an IdP for production |
+| R4 | Local auth has no MFA; rate limits are per instance. Supabase mode is not yet tested against a live project | Security | Use `AUTH_MODE=supabase` (MFA can be enabled in Supabase) or an IdP for production; run it once against the live project |
 | R5 | TLS is not built in | Deployment | Reverse proxy (install runbook) |
-| R6 | No first-owner bootstrap without demo seeding | Usability | Add a bootstrap CLI |
+| R6 | ~~No first-owner bootstrap without demo seeding~~ | Usability | Resolved on branch: `controlplane -bootstrap-owner` (`169d243`) |
 | R7 | Restore drill did not boot a control plane on the restored DB | Ops | Full drill on staging |
 | R8 | Image and app licensing: no GMS assumed; approval gate exists | Legal | Review each image before approval |
 | R9 | No payment provider; no billing claims | Business | Only with explicit approval |
