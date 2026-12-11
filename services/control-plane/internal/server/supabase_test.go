@@ -203,3 +203,28 @@ func (e *env) sysQuery(sql string, dst ...any) {
 		e.t.Fatal(err)
 	}
 }
+
+func TestSupabaseAuthConfigAndCSP(t *testing.T) {
+	sb := newFakeSupabase(t)
+	e := newEnv(t, sb.configure)
+	cfg := e.req(200, "", "GET", "/api/v1/auth/config", nil)
+	if cfg["mode"] != "supabase" || cfg["supabase_url"] != sb.srv.URL || cfg["supabase_publishable_key"] != fakeAnonKey {
+		t.Fatalf("auth config: %v", cfg)
+	}
+	resp, err := http.Get(e.ts.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "connect-src 'self' ws: wss: "+sb.srv.URL+";") {
+		t.Fatalf("CSP does not allow Supabase: %q", csp)
+	}
+}
+
+func TestLocalAuthConfigHasNoSupabase(t *testing.T) {
+	e := newEnv(t)
+	cfg := e.req(200, "", "GET", "/api/v1/auth/config", nil)
+	if _, ok := cfg["supabase_url"]; ok || cfg["mode"] != "local" {
+		t.Fatalf("auth config: %v", cfg)
+	}
+}

@@ -38,6 +38,7 @@ type Server struct {
 	bus      bus.Bus
 	issuer   *auth.Issuer
 	supabase *supabaseLinker // AUTH_MODE=supabase only
+	csp      string          // Content-Security-Policy for the web UI
 	box      *secrets.Box
 	store    artifacts.Store
 	verifier *entitlement.Verifier
@@ -78,6 +79,11 @@ func New(cfg *config.Config, db *dbx.DB, b bus.Bus) (*Server, error) {
 		logins:  newLoginLimiter(),
 	}
 	s.supabase = newSupabaseLinker(cfg)
+	connect := "'self' ws: wss:"
+	if s.supabase != nil {
+		connect += " " + cfg.SupabaseURL // the sign-in page talks to Supabase Auth directly
+	}
+	s.csp = "default-src 'self'; img-src 'self' blob: data:; connect-src " + connect + "; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
 	s.http = guardedClient(cfg.AllowPrivateHTTP)
 	return s, nil
 }
@@ -328,7 +334,7 @@ func (s *Server) securityHeadersMW(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
-			h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' ws: wss:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+			h.Set("Content-Security-Policy", s.csp)
 		}
 		next.ServeHTTP(w, r)
 	})

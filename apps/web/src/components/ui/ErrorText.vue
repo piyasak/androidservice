@@ -24,6 +24,7 @@ const text = computed(() => {
     }
     return extra ? `${props.error.message}: ${extra}` : props.error.message
   }
+  if (props.error instanceof Error) return props.error.message
   return String(props.error)
 })
 </script>
