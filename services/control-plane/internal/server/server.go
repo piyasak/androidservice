@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -36,6 +37,7 @@ type Server struct {
 	db       *dbx.DB
 	bus      bus.Bus
 	issuer   *auth.Issuer
+	supabase *supabaseLinker // AUTH_MODE=supabase only
 	box      *secrets.Box
 	store    artifacts.Store
 	verifier *entitlement.Verifier
@@ -75,6 +77,7 @@ func New(cfg *config.Config, db *dbx.DB, b bus.Bus) (*Server, error) {
 		now:     time.Now,
 		logins:  newLoginLimiter(),
 	}
+	s.supabase = newSupabaseLinker(cfg)
 	s.http = guardedClient(cfg.AllowPrivateHTTP)
 	return s, nil
 }
@@ -401,6 +404,9 @@ func (s *Server) authenticate(r *http.Request) (User, error) {
 		q = `SELECT id::text, email, display_name, disabled FROM users WHERE external_id = $1`
 	}
 	err = s.db.Pool.QueryRow(r.Context(), q, claims.UserID).Scan(&u.ID, &u.Email, &u.DisplayName, &disabled)
+	if supa && errors.Is(err, pgx.ErrNoRows) {
+		return s.linkSupabase(r.Context(), tok, claims)
+	}
 	if err != nil || disabled {
 		return User{}, errUnauthorized
 	}
