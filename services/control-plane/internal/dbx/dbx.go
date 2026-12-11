@@ -18,7 +18,11 @@ import (
 // DB is the shared pool.
 type DB struct{ Pool *pgxpool.Pool }
 
-// Open connects and pings.
+// ErrUnsafeRole means the database role can bypass row-level security, so tenant isolation would rest on Go
+// filters alone. Managed providers often hand out such roles by default (Supabase's "postgres" has BYPASSRLS).
+var ErrUnsafeRole = errors.New("database role bypasses row-level security")
+
+// Open connects, pings and refuses a role that is superuser or BYPASSRLS.
 func Open(ctx context.Context, url string) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
@@ -35,7 +39,29 @@ func Open(ctx context.Context, url string) (*DB, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	return &DB{Pool: pool}, nil
+	d := &DB{Pool: pool}
+	if err := d.CheckRole(ctx); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+// CheckRole fails with ErrUnsafeRole when the connected role is a superuser or has BYPASSRLS: either one makes
+// PostgreSQL skip every policy, including FORCE ROW LEVEL SECURITY.
+func (d *DB) CheckRole(ctx context.Context) error {
+	var role string
+	var super, bypass bool
+	err := d.Pool.QueryRow(ctx, `SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`).
+		Scan(&role, &super, &bypass)
+	if err != nil {
+		return fmt.Errorf("check database role: %w", err)
+	}
+	if super || bypass {
+		return fmt.Errorf("%w: role %q has superuser=%v bypassrls=%v; connect as a NOSUPERUSER NOBYPASSRLS role (see docs/runbooks/install.md)",
+			ErrUnsafeRole, role, super, bypass)
+	}
+	return nil
 }
 
 // Close the pool.
