@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Wraps the macOS binary in a minimal, unsigned .app bundle (signing and notarization are phase 4, pending approval).
+# Wraps the macOS binary in a minimal .app bundle with an ad-hoc signature (no developer identity; signing
+# with a certificate and notarization are phase 4, pending approval).
 set -euo pipefail
 bin=${1:?usage: desktop-macos-bundle.sh <binary>}
 out="$(dirname "$bin")/DroidFleet.app"
+# Rebuild from scratch: overwriting a binary in place inside a bundle macOS has already run makes the kernel
+# kill the new one (its cached signature no longer matches).
+rm -rf "$out"
 mkdir -p "$out/Contents/MacOS"
 cp "$bin" "$out/Contents/MacOS/DroidFleet"
 cat > "$out/Contents/Info.plist" <<PLIST
@@ -20,4 +24,9 @@ cat > "$out/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-echo "built $out (unsigned)"
+# Ad-hoc signature over the whole bundle (Info.plist included), as Apple Silicon requires for any code.
+if command -v codesign >/dev/null; then
+  codesign --force --sign - "$out"
+  codesign --verify --strict "$out"
+fi
+echo "built $out (ad-hoc signed, no developer identity)"

@@ -36,7 +36,7 @@ type env struct {
 	tenant map[string]string
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -67,6 +67,9 @@ func newEnv(t *testing.T) *env {
 	}
 	cfg.TicketSecret = append([]byte("t"), cfg.JWTSecret...)
 	cfg.ArtifactSecret = append([]byte("a"), cfg.JWTSecret...)
+	for _, o := range opts {
+		o(cfg)
+	}
 	s, err := New(cfg, db, bus.NewMemory())
 	if err != nil {
 		t.Fatal(err)

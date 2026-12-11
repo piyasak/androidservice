@@ -36,7 +36,9 @@ router.beforeEach(async (to) => {
   if (!s.me) {
     try {
       await s.loadMe()
-    } catch {
+    } catch (e) {
+      // Keep the reason (for example "not invited") for the login page.
+      s.authError = e
       s.logout()
       return { name: 'login', query: { next: to.fullPath } }
     }

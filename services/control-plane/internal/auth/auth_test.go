@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -24,17 +25,17 @@ func TestTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, sb, err := i.Verify(tok)
+	c, sb, err := i.Verify(context.Background(), tok)
 	if err != nil || c.UserID != "u1" || sb {
 		t.Fatal(err)
 	}
 	other := &Issuer{Secret: []byte("ffffffffffffffffffffffffffffffff"), TTL: time.Minute}
-	if _, _, err := other.Verify(tok); err == nil {
+	if _, _, err := other.Verify(context.Background(), tok); err == nil {
 		t.Fatal("token verified with wrong secret")
 	}
 	expired := &Issuer{Secret: i.Secret, TTL: -time.Minute}
 	et, _, _ := expired.Issue("u1", "")
-	if _, _, err := i.Verify(et); err == nil {
+	if _, _, err := i.Verify(context.Background(), et); err == nil {
 		t.Fatal("expired token accepted")
 	}
 }

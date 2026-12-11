@@ -249,5 +249,29 @@ not the owner's hardware, one sample each, mock engine):
 | Windows Server 2025 x64 | ok, 8/8 steps | 5.1 s | 627 MiB working set, 273 MiB private |
 | Linux x64 | ok, 8/8 steps | 2.3 s | 495 MiB PSS |
 
-### Phases 2–5
-Not started. Phase 2 needs the owner's Mac and Windows PC.
+### Phase 2a (Mac): `avd` engine started 2026-12-11
+Owner's Mac: Apple M3 Max, 36 GB RAM, 14 cores, macOS 26.5.1. SDK under `~/Library/Android/sdk` (licences
+accepted by the owner): emulator 37.3.10, platform-tools 37.0.3, `system-images;android-35;google_apis_playstore;arm64-v8a`.
+- **Adapter** (`adapters/avd`): create (writes the AVD files itself, so no avdmanager or Java at run time),
+  headless start on a loopback console/ADB port pair, stop through the console (saves the quick-boot
+  snapshot), delete, install/launch/stop app, input, screenshot, UI tree, named snapshots. Contract tests
+  use fake binaries.
+- **Real emulator** (`AVD_INTEGRATION=1 AVD_BOOT_RUNS=20 go test -run Integration ./adapters/avd`), Pixel-size
+  1080×2400, 4 vCPU, 4 GB: cold boot 16.5 s; screenshot 1080×2400; UI tree 34 nodes; snapshot start
+  n=20 min 3.1 s, p50 3.1 s, p95 3.2 s, max 4.1 s. Within the 2–5 s estimate in §3.3.
+- **Spike script** (avdmanager-created AVD, same image): cold boot 21 s, Play Store package present, every
+  listening socket on 127.0.0.1 or ::1.
+- **Desktop wiring:** the embedded worker registers `avd` next to mock and stops emulators on quit. Every
+  tenant gets a `phone-arm64` profile and an `android-15-google-play-arm64` image record (approved only in
+  local mode). `AVD_INTEGRATION=1 go test -run TestDesktopCoreRealAndroid ./services/control-plane/localcore`:
+  create + cold boot through the desktop API 17.6 s, live frames over the loopback WebSocket (a real
+  1080×2400 lock screen), stop, snapshot start 3.3 s, delete. Desktop self-test (mock) 8/8 with the new build.
+- **Found and fixed on the way:** worker memory was 0 MB on macOS/Windows (only `/proc/meminfo` was read),
+  so a real engine could schedule nothing; rebuilt bundles were killed at launch (in-place binary copy,
+  no bundle signature); the self-test handed over to an open copy of the app.
+- **Not yet:** first-launch SDK setup in the app (today the SDK is installed from the command line), gRPC
+  frames (frames are adb screenshots sent as PNG, about 0.7 MB each), golden snapshot cloning, capacity
+  (max stable instances), Windows (2b).
+
+### Phases 2b–5
+Not started. Phase 2b needs the owner's Windows PC.

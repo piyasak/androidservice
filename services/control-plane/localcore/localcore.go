@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/piyasak/androidservice/adapters"
+	"github.com/piyasak/androidservice/adapters/avd"
 	"github.com/piyasak/androidservice/adapters/mock"
 	"github.com/piyasak/androidservice/services/control-plane/internal/bus"
 	"github.com/piyasak/androidservice/services/control-plane/internal/config"
@@ -56,6 +57,9 @@ type Options struct {
 	// PGCacheDir holds the downloaded PostgreSQL archive (checksum-verified on download). Default: the
 	// PGCacheEnv variable if set (CI and development share one download that way), else DataDir/postgres/cache.
 	PGCacheDir string
+	// AndroidSDKRoot is where the real Android engine (avd) finds the emulator and system images
+	// (default avd.DefaultSDKRoot()). Without an SDK the engine reports why it is unavailable.
+	AndroidSDKRoot string
 }
 
 // PGCacheEnv names the environment variable that overrides the PostgreSQL archive cache directory.
@@ -69,6 +73,8 @@ type Core struct {
 	srv   *server.Server
 	owner server.LocalOwner
 	api   http.Handler
+
+	avd *avd.Adapter
 
 	memLn  *memListener
 	memSrv *http.Server
@@ -207,10 +213,13 @@ func (c *Core) startWorker(ctx, runCtx context.Context) error {
 			return nil, err
 		}
 		m := mock.New(mock.Options{BootDelay: c.opts.MockBootDelay, StatePath: filepath.Join(dir, "mock-state.json"), MaxDevices: 50})
+		if c.avd == nil {
+			c.avd = avd.New(avd.Options{SDKRoot: c.opts.AndroidSDKRoot, DataDir: filepath.Join(dir, "avd")})
+		}
 		a := agent.New(agent.Config{ControlPlane: "http://localcore", Name: "this-computer", EnrollToken: tok,
 			CredentialFile: credFile, DataDir: dir, Concurrency: 4, HeartbeatEvery: 5 * time.Second, HTTPClient: hc,
 			Labels: map[string]string{"mode": "desktop"}},
-			map[string]adapters.Runtime{adapters.EngineMock: m}, 16384)
+			map[string]adapters.Runtime{adapters.EngineMock: m, adapters.EngineAVD: c.avd}, 16384)
 		return a, a.Enroll(ctx)
 	}
 	a, err := mk()
@@ -355,6 +364,12 @@ func (c *Core) Close() error {
 		c.cancel()
 	}
 	c.agentWG.Wait()
+	if c.avd != nil {
+		// Emulators are separate processes: stop them (saving their quick-boot snapshots) before exiting.
+		stCtx, stDone := context.WithTimeout(context.Background(), 90*time.Second)
+		c.avd.StopAll(stCtx)
+		stDone()
+	}
 	shCtx, done := context.WithTimeout(context.Background(), 10*time.Second)
 	defer done()
 	if c.memSrv != nil {

@@ -35,7 +35,8 @@ func (s *Server) BootstrapLocal(ctx context.Context) (LocalOwner, error) {
 			JOIN users u ON u.id = m.user_id AND u.email = $1
 			WHERE t.slug = $2`, LocalOwnerEmail, localTenantSlug).Scan(&o.TenantID, &o.UserID)
 		if err == nil {
-			return nil
+			// Installs from before the avd engine get its catalog entries on their next start.
+			return s.ensureAVDCatalog(ctx, tx, o.TenantID)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err

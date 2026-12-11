@@ -27,6 +27,7 @@ type Options struct {
 	BootWait time.Duration
 	ProcRoot string // "/proc" (tests override)
 	DevRoot  string // "/dev"
+	GOOS     string // runtime.GOOS (contract tests on non-Linux hosts override)
 }
 
 // Adapter implements adapters.Runtime with Docker + ADB.
@@ -48,6 +49,9 @@ func New(o Options) *Adapter {
 	if o.DevRoot == "" {
 		o.DevRoot = "/dev"
 	}
+	if o.GOOS == "" {
+		o.GOOS = runtime.GOOS
+	}
 	return &Adapter{o: o}
 }
 
@@ -68,7 +72,7 @@ func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 	c := adapters.Capabilities{Engine: adapters.EngineRedroid, ABIs: abi(), MaxCPU: runtime.NumCPU(), MaxRAMMB: 16384, MaxWidth: 2160, MaxHeight: 3840,
 		StreamJPEG: true, UITree: true, AndroidVers: []string{"11", "12", "13", "14", "15"}}
 	var reasons []string
-	if runtime.GOOS != "linux" {
+	if a.o.GOOS != "linux" {
 		reasons = append(reasons, "redroid requires a Linux host kernel")
 	}
 	if !a.o.Runner.Has("docker") {

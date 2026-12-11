@@ -29,6 +29,8 @@ jobs:
       # The integration tests assert row-level security, so the test role must NOT be a superuser
       # or BYPASSRLS (a superuser silently bypasses RLS and the isolation tests would be meaningless).
       TEST_DATABASE_URL: postgres://droidfleet:droidfleet-ci@127.0.0.1:5432/droidfleet_test?sslmode=disable
+      # dbx.Open must refuse this one (startup guard against roles that bypass RLS).
+      TEST_UNSAFE_DATABASE_URL: postgres://postgres:ci-superuser@127.0.0.1:5432/droidfleet_test?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

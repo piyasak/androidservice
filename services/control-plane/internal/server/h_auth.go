@@ -15,6 +15,11 @@ var dummyHash, _ = auth.HashPassword("timing-equalizer-password")
 
 func (s *Server) authConfig(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"mode": s.cfg.AuthMode, "version": Version}
+	if s.supabase != nil {
+		// Both are public by design: the browser needs them to talk to Supabase Auth.
+		out["supabase_url"] = s.cfg.SupabaseURL
+		out["supabase_publishable_key"] = s.cfg.SupabasePublishableKey
+	}
 	if s.cfg.LocalMode {
 		out["local_mode"] = true
 		if s.cfg.WSBase != "" {

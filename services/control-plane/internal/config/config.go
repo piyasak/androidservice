@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -14,17 +15,24 @@ import (
 
 // Config for the control plane.
 type Config struct {
-	ListenAddr        string
-	PublicURL         string
-	DatabaseURL       string
-	NATSURL           string // "embedded", "memory" or nats://...
-	NATSDataDir       string
-	JWTSecret         []byte
-	TicketSecret      []byte
-	ArtifactSecret    []byte
-	SecretsKey        []byte // 32 bytes AES-256-GCM
-	ArtifactDir       string
-	AuthMode          string // local | supabase
+	ListenAddr     string
+	PublicURL      string
+	DatabaseURL    string
+	NATSURL        string // "embedded", "memory" or nats://...
+	NATSDataDir    string
+	JWTSecret      []byte
+	TicketSecret   []byte
+	ArtifactSecret []byte
+	SecretsKey     []byte // 32 bytes AES-256-GCM
+	ArtifactDir    string
+	AuthMode       string // local | supabase
+	// SupabaseURL is the project URL (https://<ref>.supabase.co). Tokens must carry iss=<SupabaseURL>/auth/v1 and
+	// are verified with the project's published signing keys (JWKS).
+	SupabaseURL string
+	// SupabasePublishableKey is the project's public client key (sb_publishable_... or the legacy anon key). It is
+	// not a secret: the web UI needs it to talk to Supabase Auth.
+	SupabasePublishableKey string
+	// SupabaseJWTSecret is the legacy shared HS256 secret; optional, only for projects not yet on signing keys.
 	SupabaseJWTSecret []byte
 	EntitlementKeys   map[string]string // key id -> base64 ed25519 public key
 	SeedDemo          bool
@@ -99,11 +107,24 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("AUTH_MODE must be local or supabase")
 	}
 	if c.AuthMode == "supabase" {
-		s := env("SUPABASE_JWT_SECRET", "")
-		if s == "" {
-			return nil, errors.New("SUPABASE_JWT_SECRET required when AUTH_MODE=supabase")
+		u, err := supabaseURL(env("SUPABASE_URL", ""))
+		if err != nil {
+			return nil, err
 		}
-		c.SupabaseJWTSecret = []byte(s)
+		c.SupabaseURL = u
+		c.SupabasePublishableKey = env("SUPABASE_PUBLISHABLE_KEY", env("SUPABASE_ANON_KEY", ""))
+		if c.SupabasePublishableKey == "" {
+			return nil, errors.New("SUPABASE_PUBLISHABLE_KEY required when AUTH_MODE=supabase (Project Settings > API Keys)")
+		}
+		if strings.HasPrefix(c.SupabasePublishableKey, "sb_secret_") {
+			return nil, errors.New("SUPABASE_PUBLISHABLE_KEY holds a secret key; use the publishable key (sb_publishable_...)")
+		}
+		if s := env("SUPABASE_JWT_SECRET", ""); s != "" {
+			if len(s) < 32 {
+				return nil, errors.New("SUPABASE_JWT_SECRET must be at least 32 characters")
+			}
+			c.SupabaseJWTSecret = []byte(s)
+		}
 	}
 	for _, kv := range strings.Split(env("ENTITLEMENT_PUBLIC_KEYS", ""), ",") {
 		if kv = strings.TrimSpace(kv); kv == "" {
@@ -122,6 +143,23 @@ func Load() (*Config, error) {
 	c.OperationLease = dur("OPERATION_LEASE", 60*time.Second)
 	c.ReconcileEvery = dur("RECONCILE_INTERVAL", 2*time.Second)
 	return c, nil
+}
+
+// supabaseURL validates SUPABASE_URL: https with no path, query or credentials. Plain http is allowed only for
+// a loopback host (the Supabase CLI's local stack).
+func supabaseURL(raw string) (string, error) {
+	if raw == "" {
+		return "", errors.New("SUPABASE_URL required when AUTH_MODE=supabase (https://<project-ref>.supabase.co)")
+	}
+	u, err := url.Parse(strings.TrimRight(raw, "/"))
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("SUPABASE_URL must look like https://<project-ref>.supabase.co")
+	}
+	loopback := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"
+	if u.Scheme != "https" && !(u.Scheme == "http" && loopback) {
+		return "", errors.New("SUPABASE_URL must use https (http only for a loopback Supabase CLI stack)")
+	}
+	return u.String(), nil
 }
 
 func dur(k string, def time.Duration) time.Duration {

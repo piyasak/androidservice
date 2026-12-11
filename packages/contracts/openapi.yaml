@@ -66,7 +66,7 @@ paths:
       summary: "Auth mode and demo banner flags"
       responses:
         '200':
-          description: "Auth configuration. local_mode and ws_base are present only in the desktop app (ADR 0006)."
+          description: "Auth configuration. local_mode and ws_base are present only in the desktop app (ADR 0006); supabase_url and supabase_publishable_key only with AUTH_MODE=supabase."
           content:
             application/json:
               schema:
@@ -76,6 +76,8 @@ paths:
                   version: {type: string}
                   local_mode: {type: boolean, description: "Single-user desktop mode: no login screen, password login disabled"}
                   ws_base: {type: string, description: "Loopback WebSocket base URL (ws://127.0.0.1:port) for live streams in the desktop app"}
+                  supabase_url: {type: string, description: "AUTH_MODE=supabase only: project URL the sign-in page talks to"}
+                  supabase_publishable_key: {type: string, description: "AUTH_MODE=supabase only: the project's public client key (not a secret)"}
   /api/v1/me:
     get:
       tags: [auth]

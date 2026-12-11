@@ -15,6 +15,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/piyasak/androidservice/services/control-plane/internal/server"
 )
 
 // The test runs the real embedded PostgreSQL (downloaded and cached on first use), the control plane in
@@ -185,9 +187,10 @@ func TestDesktopCoreEndToEnd(t *testing.T) {
 	h.workerOnline()
 	profile := h.findID("/api/v1/profiles", "name", "phone-small")
 	image := h.findID("/api/v1/images", "name", "mock-android-14-x86_64")
+	// Phase 2: besides mock images, only the built-in avd entry (real Android, downloaded by the owner).
 	for _, im := range items(h.req(200, "GET", "/api/v1/images", nil)) {
-		if im["engine"] != "mock" {
-			t.Fatalf("desktop catalog lists a non-mock image in phase 1: %v", im)
+		if im["engine"] != "mock" && (im["engine"] != "avd" || im["source_ref"] != server.AVDImageSourceRef) {
+			t.Fatalf("unexpected non-mock image in the desktop catalog: %v", im)
 		}
 	}
 	dev := h.req(202, "POST", "/api/v1/devices", map[string]any{"name": "desk-1", "profile_id": profile, "image_id": image, "start": true})
@@ -297,4 +300,73 @@ func TestStartRequiresDataDir(t *testing.T) {
 	if _, err := Start(context.Background(), Options{}); err == nil {
 		t.Fatal("expected an error without DataDir")
 	}
+}
+
+// TestDesktopCoreRealAndroid drives a REAL Android 15 emulator through the desktop core's API: create from
+// the built-in avd catalog entry, boot, stream frames, stop, start from the snapshot, delete. Opt-in:
+// AVD_INTEGRATION=1 on a host with the Android SDK and the image installed.
+func TestDesktopCoreRealAndroid(t *testing.T) {
+	if os.Getenv("AVD_INTEGRATION") != "1" {
+		t.Skip("set AVD_INTEGRATION=1 to boot a real emulator through the desktop core")
+	}
+	h := start(t, t.TempDir())
+	defer func() { _ = h.c.Close() }()
+	h.workerOnline()
+	profile := h.findID("/api/v1/profiles", "name", "phone-arm64")
+	image := h.findID("/api/v1/images", "name", "android-15-google-play-arm64")
+	t0 := time.Now()
+	dev := h.req(202, "POST", "/api/v1/devices", map[string]any{"name": "real-1", "profile_id": profile, "image_id": image, "start": true})
+	d := dev["device"].(map[string]any)
+	devID := d["id"].(string)
+	if d["engine"] != "avd" || d["is_mock"] != false {
+		t.Fatalf("device must be real avd: %v", d)
+	}
+	eventually(t, 5*time.Minute, "real device running", func() bool {
+		return h.req(200, "GET", "/api/v1/devices/"+devID, nil)["state"] == "running"
+	})
+	t.Logf("create + cold boot through the desktop API: %s", time.Since(t0).Round(100*time.Millisecond))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	sess := h.req(201, "POST", "/api/v1/devices/"+devID+"/sessions", map[string]any{"mode": "view"})
+	conn, _, err := websocket.Dial(ctx, "ws://"+h.c.WSAddr()+sess["ws_path"].(string),
+		&websocket.DialOptions{HTTPHeader: http.Header{"Origin": []string{"wails://wails"}}})
+	if err != nil {
+		t.Fatalf("stream dial: %v", err)
+	}
+	conn.SetReadLimit(16 << 20) // real 1080x2400 frames are far above the client's 32 KiB default
+	largest := []byte(nil)
+	for frames := 0; frames < 5; {
+		typ, b, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("stream read: %v", err)
+		}
+		if typ == websocket.MessageBinary && len(b) > 1000 {
+			frames++
+			t.Logf("live frame %d: %d bytes", frames, len(b))
+			if len(b) > len(largest) {
+				largest = b
+			}
+		}
+	}
+	if out := os.Getenv("AVD_FRAME_OUT"); out != "" {
+		_ = os.WriteFile(out, largest, 0o600)
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+
+	h.req(202, "POST", "/api/v1/devices/"+devID+"/actions", map[string]any{"action": "stop"})
+	eventually(t, 2*time.Minute, "device stopped", func() bool {
+		return h.req(200, "GET", "/api/v1/devices/"+devID, nil)["state"] == "stopped"
+	})
+	t0 = time.Now()
+	h.req(202, "POST", "/api/v1/devices/"+devID+"/actions", map[string]any{"action": "start"})
+	eventually(t, 2*time.Minute, "device running again", func() bool {
+		return h.req(200, "GET", "/api/v1/devices/"+devID, nil)["state"] == "running"
+	})
+	t.Logf("snapshot start through the desktop API: %s", time.Since(t0).Round(100*time.Millisecond))
+
+	h.req(202, "DELETE", "/api/v1/devices/"+devID+"?confirm=real-1", nil)
+	eventually(t, 2*time.Minute, "device deleted", func() bool {
+		return h.req(200, "GET", "/api/v1/devices/"+devID, nil)["state"] == "deleted"
+	})
 }

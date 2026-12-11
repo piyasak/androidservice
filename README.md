@@ -289,7 +289,9 @@ Known limitations (tracked in [PROGRESS.md](PROGRESS.md)):
 - Dependencies are scanned in CI (`.github/workflows/security.yml`: govulncheck, npm audit and
   signatures, pip-audit) on every PR and weekly, and Dependabot proposes updates. No SBOM or external
   penetration test exists yet.
-- Local auth has no MFA. Use `AUTH_MODE=supabase` (or put an IdP in front) for stronger auth.
+- Local auth has no MFA. Use `AUTH_MODE=supabase` (or put an IdP in front) for stronger auth. Supabase mode
+  (sign-in page, JWKS verification, invite-only linking) is tested with a local stand-in for Supabase Auth,
+  and an owner sign-in by emailed link was checked once against a live project. Setup: [install runbook](docs/runbooks/install.md#supabase-optional-authentication-and-managed-postgresql).
 - Login rate limiting is in-process per instance.
 - Desktop app (phase 1): mock engine only. The secrets file is protected by file permissions only;
   moving it into Keychain or DPAPI is required before release. Builds are unsigned. Embedded PostgreSQL

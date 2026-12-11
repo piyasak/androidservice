@@ -72,11 +72,15 @@ func setup(t *testing.T) (*Adapter, string, string) {
 	_ = os.WriteFile(filepath.Join(proc, "filesystems"), []byte("nodev\tbinder\n"), 0o644)
 	r := &execx.Runner{Paths: map[string]string{"docker": write("docker", fakeDocker), "adb": write("adb", fakeADB)}, Timeout: 10 * time.Second}
 	// Forward the fake's env variables.
-	a := New(Options{DataDir: filepath.Join(dir, "data"), Runner: r, BootWait: 5 * time.Second, ProcRoot: proc, DevRoot: filepath.Join(dir, "dev")})
+	a := New(Options{DataDir: filepath.Join(dir, "data"), Runner: r, BootWait: 5 * time.Second, ProcRoot: proc, DevRoot: filepath.Join(dir, "dev"), GOOS: "linux"})
 	return a, logf, state
 }
 
 func TestMain(m *testing.M) {
+	// The fakes stand in for a Linux host, so the spec asks for this CPU's ABI.
+	if a := abi(); len(a) > 0 {
+		spec.ABI = a[0]
+	}
 	os.Exit(m.Run())
 }
 
@@ -161,5 +165,14 @@ func TestProbeReportsMissingBinder(t *testing.T) {
 	c := a.Probe(context.Background())
 	if c.Supported || !strings.Contains(strings.Join(c.Reasons, ";"), "binder") {
 		t.Fatalf("expected unsupported due to binder: %+v", c)
+	}
+}
+
+func TestProbeRejectsNonLinuxHost(t *testing.T) {
+	a, _, _ := setup(t)
+	a.o.GOOS = "darwin"
+	c := a.Probe(context.Background())
+	if c.Supported || !strings.Contains(strings.Join(c.Reasons, ";"), "Linux host kernel") {
+		t.Fatalf("expected unsupported on a non-Linux host: %+v", c)
 	}
 }
