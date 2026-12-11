@@ -99,17 +99,69 @@ The UI is served in-process through the webview asset server, and no port is ope
 implicit owner and no login screen. Data is kept in `~/Library/Application Support/DroidFleet` on macOS
 and `%AppData%\DroidFleet` on Windows.
 
+Builds are from source for now: CI keeps test reports, not the app, and signed builds are phase 4.
+Run the app as your normal user, not as root or with `sudo`.
+
+### Run on macOS (Apple Silicon, macOS 13+)
+Prerequisites: Xcode command line tools, Go 1.26, Node 22 and git. The first launch also needs internet
+access, to download PostgreSQL (about 15 MB) once.
+
 ```bash
+xcode-select --install
+brew install go node@22 git
+git clone https://github.com/piyasak/androidservice.git && cd androidservice
 make desktop-web          # build the web UI into apps/desktop/frontend/dist
-make desktop-macos        # on a Mac (Xcode command line tools): apps/desktop/build/DroidFleet.app (unsigned)
-make desktop-windows      # cross-compiles apps/desktop/build/droidfleet-desktop.exe from any OS
-make desktop-linux        # dev/CI build only (needs libwebkit2gtk-4.1-dev)
-./scripts/desktop-selftest.sh apps/desktop/build/droidfleet-desktop   # UI self-test in the real webview
+make desktop-macos        # builds apps/desktop/build/DroidFleet.app (unsigned)
+open apps/desktop/build/DroidFleet.app
 ```
 
-Unsigned builds need right-click → Open on macOS and show a SmartScreen warning on Windows. Signing is
-phase 4 and needs owner approval. The `Desktop` CI workflow builds the app and runs the self-test on
-GitHub's macOS (Apple Silicon), Windows and Linux runners.
+- **First launch** shows a short splash while PostgreSQL is downloaded and initialised; later launches are
+  faster.
+- **The app opens** on Overview, with no login. Create a device under **Devices → New device**, then use
+  **Live → Take control** on it to see the simulated screen and the recorder.
+- **Logs** are in `~/Library/Application Support/DroidFleet/logs/`.
+- **An app you built on your own Mac** opens normally. A copied or downloaded unsigned build needs
+  right-click → Open the first time.
+
+### Run on Windows (10/11 x64)
+Prerequisites: Go 1.26, Node 22, Git, and the Microsoft Edge WebView2 Runtime. WebView2 is built into
+Windows 11 and most up-to-date Windows 10 PCs. No C compiler is needed. The first launch also needs
+internet access, to download PostgreSQL once. Windows has no `make`, so these are the Makefile's steps in
+PowerShell:
+
+```powershell
+winget install GoLang.Go
+winget install OpenJS.NodeJS.LTS   # then check node -v shows v22; install Node 22 if the LTS is newer
+winget install Git.Git            # then open a new PowerShell window so the tools are on PATH
+git clone https://github.com/piyasak/androidservice.git
+cd androidservice
+cd apps\web; npm ci --no-audit --no-fund; npm run build; cd ..\..
+Copy-Item -Recurse -Force apps\web\dist\* apps\desktop\frontend\dist\
+cd apps\desktop; $env:CGO_ENABLED = "0"; go build -tags desktop,production -trimpath -ldflags "-s -w -H windowsgui" -o build\droidfleet-desktop.exe .; cd ..\..
+.\apps\desktop\build\droidfleet-desktop.exe
+```
+
+- **Logs** are in `%AppData%\DroidFleet\logs\desktop.log`.
+- **Closing the window** stops the app's PostgreSQL. A kill-on-close Job Object also stops it if the app
+  crashes or is ended in Task Manager.
+- **The app and PostgreSQL listen only on `127.0.0.1`.** If a firewall prompt appears, Cancel is fine.
+- **An `.exe` you built yourself** runs without a SmartScreen warning. One built elsewhere is unsigned
+  and shows a warning: choose More info → Run anyway. `make desktop-windows` cross-compiles the same
+  `.exe` from macOS or Linux.
+
+### Self-test
+This launches the app on a fresh data directory and runs the 8 in-page checks CI uses. It writes a JSON
+report and exits non-zero on failure. On Windows, run it from Git Bash.
+
+```bash
+./scripts/desktop-selftest.sh apps/desktop/build/DroidFleet.app/Contents/MacOS/DroidFleet "$PWD/selftest.json"   # macOS
+./scripts/desktop-selftest.sh apps/desktop/build/droidfleet-desktop.exe "$PWD/selftest.json"                      # Windows
+make desktop-linux && make desktop-selftest   # Linux: dev/CI build only (needs libwebkit2gtk-4.1-dev), runs under Xvfb
+```
+
+The `Desktop` CI workflow builds the app and runs the self-test on GitHub's macOS (Apple Silicon),
+Windows and Linux runners. These are virtual machines, not real hardware. Signing and notarization are
+phase 4 and need owner approval.
 
 ## Demo workflow
 
