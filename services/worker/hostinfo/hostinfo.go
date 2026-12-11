@@ -31,6 +31,9 @@ func Measure(dir string, reservePct int) contracts.Resources {
 		}
 		f.Close()
 	}
+	if r.MemTotalMB == 0 {
+		r.MemTotalMB, r.MemAvailableMB = memMB()
+	}
 	if b, err := os.ReadFile("/proc/loadavg"); err == nil {
 		if f := strings.Fields(string(b)); len(f) > 0 {
 			r.Load1, _ = strconv.ParseFloat(f[0], 64)
