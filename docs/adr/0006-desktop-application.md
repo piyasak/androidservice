@@ -269,9 +269,23 @@ accepted by the owner): emulator 37.3.10, platform-tools 37.0.3, `system-images;
 - **Found and fixed on the way:** worker memory was 0 MB on macOS/Windows (only `/proc/meminfo` was read),
   so a real engine could schedule nothing; rebuilt bundles were killed at launch (in-place binary copy,
   no bundle signature); the self-test handed over to an open copy of the app.
+- **Templates, clones and reset (2026-12-12):** a stopped device becomes a template ("Take snapshot"). The
+  template is an APFS copy-on-write copy of the AVD, so it takes no extra disk until files change. A clone is
+  copied the same way. The quick-boot snapshot files are rewritten to name the clone (the names have equal
+  length, so byte offsets do not move), which lets the clone load the snapshot and skip a cold boot.
+  "Reset to template" (device.manage) puts a clone back to its template. F11: a device signed into any
+  account (`dumpsys account`, read at stop) cannot become a template. A device not yet checked must be
+  started and stopped once first. Each clone and reset clears data of every user-installed app (`pm clear`).
+  Real emulator, adapter (`AVD_INTEGRATION=1 go test -run TestAVDIntegrationTemplate ./adapters/avd`):
+  template 0 s and about 0 extra disk; clone 4.7 s and 18 MB (it loaded `default_boot` in 906 ms, no cold
+  boot); clone start 3.1 s; reset 8.7 s. Through the desktop API
+  (`AVD_INTEGRATION=1 go test -run TestDesktopCoreRealTemplate ./services/control-plane/localcore`): golden
+  cold boot 16.6 s, stop 3.4 s, template ready 0.2 s, clone ready 3.9 s, clone running 3.3 s, reset 5.3 s.
+  Without the snapshot rewrite a clone took 13.9 s, cold-booted and used 2.5 GB. Copy-on-write is macOS
+  only; other hosts get an error for now.
 - **Not yet:** first-launch SDK setup in the app (today the SDK is installed from the command line), gRPC
-  frames (frames are adb screenshots sent as PNG, about 0.7 MB each), golden snapshot cloning, capacity
-  (max stable instances), Windows (2b).
+  frames (frames are adb screenshots sent as PNG, about 0.7 MB each), capacity (max stable instances),
+  Windows (2b).
 
 ### Phases 2b–5
 Not started. Phase 2b needs the owner's Windows PC.
