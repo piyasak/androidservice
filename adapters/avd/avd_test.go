@@ -38,6 +38,9 @@ fi
 port=${2#emulator-}; shift 2
 case "$*" in
   "emu kill") rm -f "$STATE/online-$port"; echo OK ;;
+  "shell dumpsys account") echo "User UserInfo{0:Owner:c13} running:"; echo "  Accounts: $(cat "$STATE/accounts" 2>/dev/null || echo 0)" ;;
+  "shell pm list packages -3") echo "package:com.example.shop" ;;
+  "shell pm clear "*) echo Success ;;
   *getprop*) echo 1 ;;
   "emu avd snapshot"*) echo OK ;;
   *screencap*) cat "$STATE/screen.png" ;;
@@ -120,9 +123,6 @@ func TestAVDLifecycleContract(t *testing.T) {
 	if err := e.a.Input(ctx, "dev1", adapters.InputEvent{Type: "tap", X: 10, Y: 20}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.a.Snapshot(ctx, "dev1", "golden"); err != nil {
-		t.Fatal(err)
-	}
 	o2, err := e.a.Create(ctx, "dev2", spec)
 	if err != nil || o2.Endpoint != "emulator-5582" {
 		t.Fatal("second device must get the next even port", o2, err)
@@ -145,7 +145,7 @@ func TestAVDLifecycleContract(t *testing.T) {
 	b, _ := os.ReadFile(e.log)
 	s := string(b)
 	for _, want := range []string{"emulator -avd df-dev1 -port 5580 -no-window -no-audio -no-boot-anim -gpu host -no-metrics",
-		"adb -s emulator-5580 emu kill", "adb -s emulator-5580 emu avd snapshot save golden"} {
+		"adb -s emulator-5580 emu kill", "adb -s emulator-5580 shell dumpsys account"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %q in:\n%s", want, s)
 		}
@@ -228,5 +228,144 @@ func TestAVDProbeReasons(t *testing.T) {
 	delete(e.a.o.Runner.Paths, "emulator")
 	if c := e.a.Probe(context.Background()); c.Supported || !strings.Contains(strings.Join(c.Reasons, ";"), "emulator not found") {
 		t.Fatalf("missing emulator must be reported: %+v", c)
+	}
+}
+
+func TestAVDTemplateCloneAndReset(t *testing.T) {
+	e := setup(t, playImg)
+	ctx := context.Background()
+	if _, err := e.a.Create(ctx, "gold", spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.a.Snapshot(ctx, "gold", "tpl1"); adapters.CodeOf(err) != adapters.CodeConflict {
+		t.Fatal("a device never checked for accounts must not become a template", err)
+	}
+	if _, err := e.a.Start(ctx, "gold"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.a.Snapshot(ctx, "gold", "tpl1"); adapters.CodeOf(err) != adapters.CodeConflict {
+		t.Fatal("snapshot of a running device must conflict", err)
+	}
+	if _, err := e.a.Stop(ctx, "gold"); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(e.a.avdHome(), "df-gold.avd", "userdata-qemu.img.qcow2"), []byte("apps installed"), 0o600)
+	if err := e.a.Snapshot(ctx, "gold", "tpl1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.a.Snapshot(ctx, "gold", "tpl1"); err != nil {
+		t.Fatal("snapshot must be idempotent", err)
+	}
+	// The template survives its source device.
+	if err := e.a.Delete(ctx, "gold"); err != nil {
+		t.Fatal(err)
+	}
+	o, err := e.a.Restore(ctx, "c1", "tpl1")
+	if err != nil || o.State != adapters.StateStopped || o.Spec.Width != spec.Width {
+		t.Fatal("clone", o, err)
+	}
+	data, _ := os.ReadFile(filepath.Join(e.a.avdHome(), "df-c1.avd", "userdata-qemu.img.qcow2"))
+	if string(data) != "apps installed" {
+		t.Fatalf("clone must carry the template's data, got %q", data)
+	}
+	ini, _ := os.ReadFile(filepath.Join(e.a.avdHome(), "df-c1.avd", "config.ini"))
+	if !strings.Contains(string(ini), "AvdId=df-c1\n") {
+		t.Fatalf("clone config must name the clone:\n%s", ini)
+	}
+	log, _ := os.ReadFile(e.log)
+	if !strings.Contains(string(log), "-s "+o.Endpoint+" shell pm clear com.example.shop") {
+		t.Fatalf("clone must clear user app data on first boot:\n%s", log)
+	}
+	// Reset: changes since the clone are discarded; the device keeps its id and port.
+	_ = os.WriteFile(filepath.Join(e.a.avdHome(), "df-c1.avd", "userdata-qemu.img.qcow2"), []byte("used"), 0o600)
+	o2, err := e.a.Restore(ctx, "c1", "tpl1")
+	if err != nil || o2.Endpoint != o.Endpoint {
+		t.Fatal("reset", o2, err)
+	}
+	data, _ = os.ReadFile(filepath.Join(e.a.avdHome(), "df-c1.avd", "userdata-qemu.img.qcow2"))
+	if string(data) != "apps installed" {
+		t.Fatalf("reset must restore the template's data, got %q", data)
+	}
+	if _, err := e.a.Restore(ctx, "c2", "missing"); !errors.Is(err, adapters.ErrNotFound) {
+		t.Fatal("unknown template must be not_found", err)
+	}
+	if err := e.a.DeleteTemplate("tpl1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.Restore(ctx, "c3", "tpl1"); !errors.Is(err, adapters.ErrNotFound) {
+		t.Fatal("deleted template must be not_found", err)
+	}
+}
+
+func TestAVDTemplateRefusesSignedInDevice(t *testing.T) {
+	e := setup(t, playImg)
+	ctx := context.Background()
+	_ = os.WriteFile(filepath.Join(e.state, "accounts"), []byte("1"), 0o644)
+	if _, err := e.a.Create(ctx, "acct", spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.Start(ctx, "acct"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.Stop(ctx, "acct"); err != nil {
+		t.Fatal(err)
+	}
+	err := e.a.Snapshot(ctx, "acct", "tpl")
+	if adapters.CodeOf(err) != adapters.CodeConflict || !strings.Contains(err.Error(), "account") {
+		t.Fatal("a signed-in device must not become a template", err)
+	}
+	_ = os.WriteFile(filepath.Join(e.state, "accounts"), []byte("0"), 0o644)
+	_, _ = e.a.Start(ctx, "acct")
+	_, _ = e.a.Stop(ctx, "acct")
+	if err := e.a.Snapshot(ctx, "acct", "tpl"); err != nil {
+		t.Fatal("after signing out the device may become a template", err)
+	}
+}
+
+func TestCopyTreeRefusesSymlinksAndSkipsLocks(t *testing.T) {
+	src := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(src, "snapshots", "default_boot"), 0o700)
+	_ = os.WriteFile(filepath.Join(src, "snapshots", "default_boot", "ram.bin"), []byte("ram"), 0o600)
+	_ = os.MkdirAll(filepath.Join(src, "hardware-qemu.ini.lock"), 0o700)
+	dst := filepath.Join(t.TempDir(), "out")
+	if err := copyTree(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dst, "snapshots", "default_boot", "ram.bin")); string(b) != "ram" {
+		t.Fatal("file not copied")
+	}
+	if _, err := os.Stat(filepath.Join(dst, "hardware-qemu.ini.lock")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("lock directories must be skipped")
+	}
+	_ = os.Symlink("/etc/passwd", filepath.Join(src, "evil"))
+	if err := copyTree(src, filepath.Join(t.TempDir(), "out2")); err == nil {
+		t.Fatal("symlinks must be refused")
+	}
+}
+
+func TestRetargetSnapshotsKeepsLengths(t *testing.T) {
+	dir := t.TempDir()
+	snap := filepath.Join(dir, "snapshots", "default_boot")
+	_ = os.MkdirAll(snap, 0o700)
+	from, to := "df-aaaaaaaa-0000-0000-0000-000000000001", "df-bbbbbbbb-0000-0000-0000-000000000002"
+	pb := append([]byte{0x0a, byte(len("/x/" + from + ".avd/userdata-qemu.img"))}, []byte("/x/"+from+".avd/userdata-qemu.img")...)
+	_ = os.WriteFile(filepath.Join(snap, "snapshot.pb"), pb, 0o600)
+	_ = os.WriteFile(filepath.Join(snap, "hardware.ini"), []byte("avd.name = "+from+"\n"), 0o600)
+	if err := retargetSnapshots(dir, from, to); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(snap, "snapshot.pb"))
+	if len(got) != len(pb) || int(got[1]) != len(got)-2 || !bytes.Contains(got, []byte(to)) || bytes.Contains(got, []byte(from)) {
+		t.Fatalf("snapshot.pb not retargeted in place: %q", got)
+	}
+	if ini, _ := os.ReadFile(filepath.Join(snap, "hardware.ini")); string(ini) != "avd.name = "+to+"\n" {
+		t.Fatalf("hardware.ini: %q", ini)
+	}
+	// Different lengths would corrupt the protobuf: left untouched.
+	if err := retargetSnapshots(dir, to, "df-short"); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := os.ReadFile(filepath.Join(snap, "snapshot.pb")); !bytes.Equal(again, got) {
+		t.Fatal("unequal-length names must not be rewritten")
 	}
 }

@@ -6,9 +6,12 @@ package avd
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,4 +85,64 @@ func TestAVDIntegrationRealEmulator(t *testing.T) {
 	if _, err := a.Stop(ctx, id); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestAVDIntegrationTemplate makes a template from a real device, clones it and resets the clone, timing
+// each step and the clone's start, and measures the disk a clone really uses (copy-on-write on APFS).
+func TestAVDIntegrationTemplate(t *testing.T) {
+	if os.Getenv("AVD_INTEGRATION") != "1" {
+		t.Skip("set AVD_INTEGRATION=1 to boot a real emulator")
+	}
+	a := New(Options{DataDir: t.TempDir()})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	c := a.Probe(ctx)
+	if !c.Supported {
+		t.Fatalf("probe: %v", c.Reasons)
+	}
+	sp := adapters.Spec{CPUCores: 4, RAMMB: 4096, DiskGB: 8, Width: 1080, Height: 1920, DPI: 480, ABI: c.ABIs[0],
+		AndroidVersion: c.AndroidVers[len(c.AndroidVers)-1]}
+	defer func() {
+		for _, id := range []string{"g0000000-0000-0000-0000-000000000001", "c0000000-0000-0000-0000-000000000002"} {
+			_ = a.Delete(context.Background(), id)
+		}
+		_ = a.DeleteTemplate("tpl")
+	}()
+	step := func(name string, fn func() error) {
+		t0 := time.Now()
+		if err := fn(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		t.Logf("%s: %s", name, time.Since(t0).Round(100*time.Millisecond))
+	}
+	step("create gold", func() error { _, err := a.Create(ctx, "g0000000-0000-0000-0000-000000000001", sp); return err })
+	step("gold cold boot", func() error { _, err := a.Start(ctx, "g0000000-0000-0000-0000-000000000001"); return err })
+	step("gold stop", func() error { _, err := a.Stop(ctx, "g0000000-0000-0000-0000-000000000001"); return err })
+	free0 := freeMB(t, a.o.DataDir)
+	step("snapshot gold -> template", func() error { return a.Snapshot(ctx, "g0000000-0000-0000-0000-000000000001", "tpl") })
+	free1 := freeMB(t, a.o.DataDir)
+	step("clone (copy + scrub boot + stop)", func() error { _, err := a.Restore(ctx, "c0000000-0000-0000-0000-000000000002", "tpl"); return err })
+	free2 := freeMB(t, a.o.DataDir)
+	if b, err := os.ReadFile(filepath.Join(a.devDir("c0000000-0000-0000-0000-000000000002"), "emulator.log")); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.Contains(strings.ToLower(l), "snapshot") || strings.Contains(l, "boot") {
+				t.Logf("clone emulator.log: %s", l)
+			}
+		}
+	}
+	step("clone start", func() error {
+		o, err := a.Start(ctx, "c0000000-0000-0000-0000-000000000002")
+		if err == nil && o.State != adapters.StateRunning {
+			err = fmt.Errorf("state %s", o.State)
+		}
+		return err
+	})
+	f, err := a.Screenshot(ctx, "c0000000-0000-0000-0000-000000000002")
+	if err != nil || f.Width != sp.Width {
+		t.Fatalf("clone screenshot: %v", err)
+	}
+	step("reset clone to template", func() error { _, err := a.Restore(ctx, "c0000000-0000-0000-0000-000000000002", "tpl"); return err })
+	step("clone start after reset", func() error { _, err := a.Start(ctx, "c0000000-0000-0000-0000-000000000002"); return err })
+	step("clone stop", func() error { _, err := a.Stop(ctx, "c0000000-0000-0000-0000-000000000002"); return err })
+	t.Logf("disk used: template %d MB, clone after its first boot %d MB (free-space deltas)", free0-free1, free1-free2)
 }
