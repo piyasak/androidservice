@@ -632,6 +632,24 @@ func TestSnapshotCloneCleanTemplateAndDrain(t *testing.T) {
 		t.Fatalf("cross-tenant clone: %d", code)
 	}
 
+	// Reset: a clone goes back to its template (stopped); it needs device.manage; non-clones cannot reset.
+	e.req(403, operator, "POST", "/api/v1/devices/"+cloneID+"/actions", map[string]any{"action": "reset"})
+	if out := e.req(409, admin, "POST", "/api/v1/devices/"+clean+"/actions", map[string]any{"action": "reset"}); errCode(out) != "no_template" {
+		t.Fatalf("reset of a non-clone: %v", out)
+	}
+	if out := e.req(202, admin, "POST", "/api/v1/devices/"+cloneID+"/actions", map[string]any{"action": "reset"}); out["operation_id"] == nil {
+		t.Fatalf("reset response: %v", out)
+	}
+	e.waitState(admin, cloneID, "stopped")
+	var resetAudited bool
+	for _, a := range items(e.req(200, admin, "GET", "/api/v1/audit?action=device.reset", nil)) {
+		resetAudited = resetAudited || a["action"] == "device.reset"
+	}
+	if !resetAudited {
+		t.Fatal("reset must be audited")
+	}
+	e.req(404, acmeOwner, "POST", "/api/v1/devices/"+cloneID+"/actions", map[string]any{"action": "reset"})
+
 	// Drain: no new placements; undrain restores them.
 	e.req(403, operator, "POST", "/api/v1/workers/"+wid+"/drain", map[string]any{"draining": true})
 	e.req(200, admin, "POST", "/api/v1/workers/"+wid+"/drain", map[string]any{"draining": true})
