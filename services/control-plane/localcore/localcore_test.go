@@ -370,3 +370,59 @@ func TestDesktopCoreRealAndroid(t *testing.T) {
 		return h.req(200, "GET", "/api/v1/devices/"+devID, nil)["state"] == "deleted"
 	})
 }
+
+// TestDesktopCoreRealTemplate: golden device -> snapshot -> clone -> start -> reset, through the desktop API
+// with a REAL emulator. Opt-in: AVD_INTEGRATION=1.
+func TestDesktopCoreRealTemplate(t *testing.T) {
+	if os.Getenv("AVD_INTEGRATION") != "1" {
+		t.Skip("set AVD_INTEGRATION=1 to boot a real emulator through the desktop core")
+	}
+	h := start(t, t.TempDir())
+	defer func() { _ = h.c.Close() }()
+	h.workerOnline()
+	profile := h.findID("/api/v1/profiles", "name", "phone-arm64")
+	image := h.findID("/api/v1/images", "name", "android-15-google-play-arm64")
+	state := func(id string) any { return h.req(200, "GET", "/api/v1/devices/"+id, nil)["state"] }
+	timed := func(what string, limit time.Duration, fn func() bool) {
+		t0 := time.Now()
+		eventually(t, limit, what, fn)
+		t.Logf("%s: %s", what, time.Since(t0).Round(100*time.Millisecond))
+	}
+	gold := h.req(202, "POST", "/api/v1/devices", map[string]any{"name": "gold", "profile_id": profile, "image_id": image, "start": true})["device"].(map[string]any)["id"].(string)
+	timed("golden device running", 5*time.Minute, func() bool { return state(gold) == "running" })
+	h.req(202, "POST", "/api/v1/devices/"+gold+"/actions", map[string]any{"action": "stop"})
+	timed("golden device stopped", 2*time.Minute, func() bool { return state(gold) == "stopped" })
+	h.req(202, "POST", "/api/v1/devices/"+gold+"/snapshots", map[string]any{"name": "golden"})
+	var snapID string
+	timed("template ready", 2*time.Minute, func() bool {
+		for _, s := range items(h.req(200, "GET", "/api/v1/snapshots", nil)) {
+			if s["name"] == "golden" && s["status"] == "ready" {
+				snapID = s["id"].(string)
+				return true
+			}
+			if s["name"] == "golden" && s["status"] == "failed" {
+				t.Fatalf("snapshot failed: %v", s)
+			}
+		}
+		return false
+	})
+	clone := h.req(202, "POST", "/api/v1/devices/clone", map[string]any{"snapshot_id": snapID, "name": "clone-1"})["device_id"].(string)
+	timed("clone ready (stopped)", 3*time.Minute, func() bool { return state(clone) == "stopped" })
+	h.req(202, "POST", "/api/v1/devices/"+clone+"/actions", map[string]any{"action": "start"})
+	timed("clone running", 2*time.Minute, func() bool { return state(clone) == "running" })
+	if d := h.req(200, "GET", "/api/v1/devices/"+clone, nil); d["from_snapshot_id"] != snapID || d["engine"] != "avd" {
+		t.Fatalf("clone: %v", d)
+	}
+	h.req(202, "POST", "/api/v1/devices/"+clone+"/actions", map[string]any{"action": "reset"})
+	timed("clone reset (stopped)", 3*time.Minute, func() bool {
+		d := h.req(200, "GET", "/api/v1/devices/"+clone, nil)
+		if d["state"] == "error" {
+			t.Fatalf("reset failed: %v", d["last_error"])
+		}
+		return d["state"] == "stopped"
+	})
+	for _, id := range []string{clone, gold} {
+		name := h.req(200, "GET", "/api/v1/devices/"+id, nil)["name"].(string)
+		h.req(202, "DELETE", "/api/v1/devices/"+id+"?confirm="+name, nil)
+	}
+}
