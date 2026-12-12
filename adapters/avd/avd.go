@@ -9,6 +9,7 @@
 package avd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,6 +50,20 @@ type meta struct {
 	Port  int           `json:"port"`
 	Spec  adapters.Spec `json:"spec"`
 	Image string        `json:"image"` // sdkmanager package id of the system image
+	// Accounts is how many accounts (Google or any app's) Android reported when the device was last stopped
+	// by this adapter; AccountsChecked is false until that has happened once. Templates need 0.
+	Accounts        int  `json:"accounts"`
+	AccountsChecked bool `json:"accounts_checked"`
+	// Template is the snapshot this device was cloned or reset from.
+	Template string `json:"template,omitempty"`
+}
+
+// template is a clean copy of a stopped device, independent of the device it was taken from.
+type template struct {
+	ID     string        `json:"id"`
+	Source string        `json:"source"`
+	Spec   adapters.Spec `json:"spec"`
+	Image  string        `json:"image"`
 }
 
 // Adapter implements adapters.Runtime with the Android Emulator.
@@ -390,6 +405,55 @@ func (a *Adapter) writeAVD(id, img string, s adapters.Spec) error {
 		map[string]string{"avd.ini.encoding": "UTF-8", "path": dir, "target": "android-" + api})
 }
 
+// renameAVD writes the <AVD home>/df-<id>.ini pointer for a copied AVD and renames it inside config.ini.
+func (a *Adapter) renameAVD(id, img, dir string) error {
+	api := reImage.FindStringSubmatch(img)[1]
+	cfg := filepath.Join(dir, "config.ini")
+	b, err := os.ReadFile(cfg)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	for i, l := range lines {
+		switch k, _, _ := strings.Cut(l, "="); k {
+		case "AvdId", "avd.ini.displayname":
+			lines[i] = k + "=" + avdName(id)
+		}
+	}
+	if err := os.WriteFile(cfg, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		return err
+	}
+	return writeINI(filepath.Join(a.avdHome(), avdName(id)+".ini"),
+		map[string]string{"avd.ini.encoding": "UTF-8", "path": dir, "target": "android-" + api})
+}
+
+// retargetSnapshots rewrites the AVD name (and so its folder path) recorded in each quick-boot snapshot of
+// a copied AVD, so the emulator accepts the snapshot instead of cold booting. snapshot.pb is a protobuf whose
+// strings carry length prefixes, so this is done only when the names have the same length, which holds for
+// DroidFleet device ids (UUIDs). Otherwise nothing changes and the copy cold boots once.
+func retargetSnapshots(avdDir, from, to string) error {
+	if len(from) != len(to) || from == to {
+		return nil
+	}
+	files, _ := filepath.Glob(filepath.Join(avdDir, "snapshots", "*", "hardware.ini"))
+	pbs, _ := filepath.Glob(filepath.Join(avdDir, "snapshots", "*", "snapshot.pb"))
+	for _, f := range append(files, pbs...) {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		// Write a new file: the old one may share blocks with the template (copy-on-write clone).
+		tmp := f + ".tmp"
+		if err := os.WriteFile(tmp, bytes.ReplaceAll(b, []byte(from), []byte(to)), 0o600); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func writeINI(path string, kv map[string]string) error {
 	keys := make([]string, 0, len(kv))
 	for k := range kv {
@@ -529,6 +593,11 @@ func (a *Adapter) Stop(ctx context.Context, id string) (adapters.Observed, error
 	}
 	p := a.running(id)
 	if a.online(ctx, m.Port) {
+		// Record signed-in accounts while Android is still up: a device with accounts cannot be a template.
+		if n, err := a.accounts(ctx, m.Port); err == nil {
+			m.Accounts, m.AccountsChecked = n, true
+			_ = a.writeMeta(m)
+		}
 		_, _ = a.o.Runner.Run(ctx, "adb", "-s", serial(m.Port), "emu", "kill")
 	}
 	if p != nil {
@@ -644,36 +713,164 @@ func (a *Adapter) Stream(ctx context.Context, id string, fps int, out chan<- ada
 	return adapters.PollStream(ctx, a, id, fps, out)
 }
 
-// Snapshot saves a named emulator snapshot of a running device.
-func (a *Adapter) Snapshot(ctx context.Context, id, snapshotID string) error {
-	if !reSnap.MatchString(snapshotID) {
-		return adapters.Errf(adapters.CodeInvalid, "snapshot", "invalid snapshot id")
+var reAccounts = regexp.MustCompile(`(?m)^\s*Accounts:\s*([0-9]+)`)
+
+// accounts returns how many accounts Android's account manager holds (for every user).
+func (a *Adapter) accounts(ctx context.Context, port int) (int, error) {
+	res, err := a.o.Runner.Run(ctx, "adb", "-s", serial(port), "shell", "dumpsys", "account")
+	if err != nil {
+		return 0, err
 	}
-	d, err := a.adb(ctx, "snapshot", id)
+	ms := reAccounts.FindAllStringSubmatch(string(res.Stdout), -1)
+	if len(ms) == 0 {
+		return 0, fmt.Errorf("no account count in dumpsys output")
+	}
+	n := 0
+	for _, m := range ms {
+		v, _ := strconv.Atoi(m[1])
+		n += v
+	}
+	return n, nil
+}
+
+func (a *Adapter) templateDir(snapID string) string {
+	return filepath.Join(a.o.DataDir, "templates", snapID)
+}
+
+// Snapshot saves stopped device id as template snapID: a copy-on-write copy of its AVD (apps, settings and
+// the quick-boot state) that stays valid if the device is deleted. Only clean devices qualify: no accounts
+// signed in when it was last stopped here (PRD F11, no copied credentials).
+func (a *Adapter) Snapshot(ctx context.Context, id, snapID string) error {
+	if err := adapters.ValidID("snapshot", snapID); err != nil {
+		return err
+	}
+	o, err := a.Inspect(ctx, id)
 	if err != nil {
 		return err
 	}
-	res, err := a.o.Runner.Run(ctx, "adb", "-s", d.Serial, "emu", "avd", "snapshot", "save", snapshotID)
-	if err != nil || strings.Contains(string(res.Stdout), "KO") {
-		return adapters.Errf(adapters.CodeUnavailable, "snapshot", "save failed: %v %s", err, strings.TrimSpace(string(res.Stdout)))
+	if o.State != adapters.StateStopped {
+		return adapters.Errf(adapters.CodeConflict, "snapshot", "stop the device before taking a snapshot")
+	}
+	m, _ := a.readMeta(id)
+	if !m.AccountsChecked {
+		return adapters.Errf(adapters.CodeConflict, "snapshot", "start and stop the device once in DroidFleet so it can be checked for signed-in accounts")
+	}
+	if m.Accounts > 0 {
+		return adapters.Errf(adapters.CodeConflict, "snapshot",
+			"the device is signed in to %d account(s) (for example Google): remove them in Android Settings before making a template, so no credentials are copied", m.Accounts)
+	}
+	dir := a.templateDir(snapID)
+	if _, err := os.Stat(filepath.Join(dir, "template.json")); err == nil {
+		return nil // idempotent
+	}
+	_ = os.RemoveAll(dir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return adapters.Errf(adapters.CodeInternal, "snapshot", "%v", err)
+	}
+	if err := copyTree(filepath.Join(a.avdHome(), avdName(id)+".avd"), filepath.Join(dir, "avd")); err != nil {
+		_ = os.RemoveAll(dir)
+		return adapters.Errf(adapters.CodeInternal, "snapshot", "copy: %v", err)
+	}
+	b, _ := json.Marshal(template{ID: snapID, Source: id, Spec: m.Spec, Image: m.Image})
+	if err := os.WriteFile(filepath.Join(dir, "template.json"), b, 0o600); err != nil {
+		_ = os.RemoveAll(dir)
+		return adapters.Errf(adapters.CodeInternal, "snapshot", "%v", err)
 	}
 	return nil
 }
 
-// Restore loads a named snapshot into a running device.
-func (a *Adapter) Restore(ctx context.Context, id, snapshotID string) (adapters.Observed, error) {
-	if !reSnap.MatchString(snapshotID) {
-		return adapters.Observed{}, adapters.Errf(adapters.CodeInvalid, "restore", "invalid snapshot id")
-	}
-	d, err := a.adb(ctx, "restore", id)
-	if err != nil {
+// Restore makes device id a fresh copy of template snapID: a new device (clone) or, for an existing one,
+// a reset that discards everything since. The copy boots once so every user-installed app's data is
+// cleared (apps stay installed, sessions do not carry over), then stops. The device ends stopped.
+func (a *Adapter) Restore(ctx context.Context, id, snapID string) (adapters.Observed, error) {
+	if err := adapters.ValidID("restore", id); err != nil {
 		return adapters.Observed{}, err
 	}
-	res, err := a.o.Runner.Run(ctx, "adb", "-s", d.Serial, "emu", "avd", "snapshot", "load", snapshotID)
-	if err != nil || strings.Contains(string(res.Stdout), "KO") {
-		return adapters.Observed{}, adapters.Errf(adapters.CodeUnavailable, "restore", "load failed: %v %s", err, strings.TrimSpace(string(res.Stdout)))
+	if err := adapters.ValidID("restore", snapID); err != nil {
+		return adapters.Observed{}, err
+	}
+	var t template
+	b, err := os.ReadFile(filepath.Join(a.templateDir(snapID), "template.json"))
+	if err != nil || json.Unmarshal(b, &t) != nil || t.ID != snapID {
+		return adapters.Observed{}, adapters.Errf(adapters.CodeNotFound, "restore", "template %s not found on this worker", snapID)
+	}
+	m, err := a.readMeta(id)
+	switch {
+	case err == nil: // reset an existing device
+		if o, _ := a.Inspect(ctx, id); o.State != adapters.StateStopped {
+			if _, err := a.Stop(ctx, id); err != nil {
+				return adapters.Observed{}, err
+			}
+		}
+		a.removeAVD(id)
+	default: // clone into a new device
+		a.mu.Lock()
+		port, perr := a.allocPort()
+		if perr == nil {
+			perr = os.MkdirAll(a.devDir(id), 0o700)
+		}
+		a.mu.Unlock()
+		if perr != nil {
+			return adapters.Observed{}, adapters.Errf(adapters.CodeUnavailable, "restore", "%v", perr)
+		}
+		m = meta{ID: id, Port: port}
+	}
+	m.Spec, m.Image, m.Template = t.Spec, t.Image, snapID
+	m.Accounts, m.AccountsChecked = 0, false
+	dir := filepath.Join(a.avdHome(), avdName(id)+".avd")
+	if err := copyTree(filepath.Join(a.templateDir(snapID), "avd"), dir); err != nil {
+		a.removeAVD(id)
+		return adapters.Observed{}, adapters.Errf(adapters.CodeInternal, "restore", "copy: %v", err)
+	}
+	// Point the copy at its own name. Only the name lines of config.ini change: rewriting the hardware
+	// settings would invalidate the copied quick-boot snapshot and force a cold boot.
+	if err := a.renameAVD(id, t.Image, dir); err != nil {
+		return adapters.Observed{}, adapters.Errf(adapters.CodeInternal, "restore", "avd files: %v", err)
+	}
+	if err := retargetSnapshots(dir, avdName(t.Source), avdName(id)); err != nil {
+		return adapters.Observed{}, adapters.Errf(adapters.CodeInternal, "restore", "snapshots: %v", err)
+	}
+	if err := a.writeMeta(m); err != nil {
+		return adapters.Observed{}, adapters.Errf(adapters.CodeInternal, "restore", "metadata: %v", err)
+	}
+	if err := a.scrub(ctx, id); err != nil {
+		return a.inspectOr(ctx, id, err)
 	}
 	return a.Inspect(ctx, id)
+}
+
+// scrub boots a fresh copy once and clears the data of every user-installed app, then stops it (which also
+// records its account count). Without this, app sign-ins in the template would be copied to every clone.
+func (a *Adapter) scrub(ctx context.Context, id string) error {
+	if _, err := a.Start(ctx, id); err != nil {
+		return err
+	}
+	m, _ := a.readMeta(id)
+	res, err := a.o.Runner.Run(ctx, "adb", "-s", serial(m.Port), "shell", "pm", "list", "packages", "-3")
+	if err != nil {
+		_, _ = a.Stop(ctx, id)
+		return adapters.Errf(adapters.CodeUnavailable, "restore", "list apps: %v", err)
+	}
+	for _, line := range strings.Split(string(res.Stdout), "\n") {
+		pkg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "package:"))
+		if pkg == "" || adapters.ValidPackage("restore", pkg) != nil {
+			continue
+		}
+		if _, err := a.o.Runner.Run(ctx, "adb", "-s", serial(m.Port), "shell", "pm", "clear", pkg); err != nil {
+			_, _ = a.Stop(ctx, id)
+			return adapters.Errf(adapters.CodeUnavailable, "restore", "clear %s: %v", pkg, err)
+		}
+	}
+	_, err = a.Stop(ctx, id)
+	return err
+}
+
+// DeleteTemplate removes a template's files.
+func (a *Adapter) DeleteTemplate(snapID string) error {
+	if err := adapters.ValidID("delete_template", snapID); err != nil {
+		return err
+	}
+	return os.RemoveAll(a.templateDir(snapID))
 }
 
 // StopAll stops every emulator this adapter started (for example when the desktop app quits).

@@ -47,6 +47,7 @@ export interface Device {
   quarantined: boolean
   restart_count: number
   secrets_used: boolean
+  from_snapshot_id?: string | null
   state_changed_at: string
   created_at: string
   is_mock: boolean

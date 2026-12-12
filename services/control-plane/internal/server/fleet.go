@@ -40,7 +40,7 @@ func (s *Server) limits(ctx context.Context, tx pgx.Tx, tenantID string) (entitl
 const deviceCols = `d.id, d.name, d.engine, d.state, d.desired_state, d.worker_id, w.name AS worker_name, w.status AS worker_status,
 	d.profile_id, p.name AS profile_name, d.image_id, i.name AS image_name, d.requested_spec, d.observed_spec, d.labels,
 	d.last_error, d.quarantined, d.restart_count, d.secrets_used, d.state_changed_at, d.created_at, d.updated_at,
-	(d.engine = 'mock') AS is_mock`
+	d.from_snapshot_id, (d.engine = 'mock') AS is_mock`
 
 const deviceFrom = ` FROM devices d LEFT JOIN workers w ON w.id=d.worker_id JOIN device_profiles p ON p.id=d.profile_id JOIN android_images i ON i.id=d.image_id `
 
@@ -371,6 +371,9 @@ func (s *Server) deviceAction(c *rc) error {
 			resp = map[string]any{"device_id": id, "quarantined": false}
 			return c.audit(s, tx, "device.clear_quarantine", "device", id, nil)
 		}
+		if req.Action == "reset" {
+			return s.resetDevice(c, tx, d, &resp)
+		}
 		var kind, desired, trans string
 		switch req.Action {
 		case "start":
@@ -380,7 +383,7 @@ func (s *Server) deviceAction(c *rc) error {
 		case "restart":
 			kind, desired, trans = contracts.OpDeviceRestart, "running", adapters.StateStarting
 		default:
-			return badRequest("action must be start, stop, restart or clear_quarantine")
+			return badRequest("action must be start, stop, restart, reset or clear_quarantine")
 		}
 		if d.Quarantined && req.Action != "stop" {
 			return conflict("quarantined", "device is quarantined after repeated failures; clear quarantine first")
@@ -658,6 +661,53 @@ func (s *Server) snapshotDevice(c *rc) error {
 		return err
 	}
 	return c.json(202, map[string]any{"operation_id": opID, "snapshot_id": snapID})
+}
+
+// resetDevice returns a device cloned from a template to that template's state (everything since is
+// discarded). It runs the same restore operation as a clone, on the worker that holds the template.
+func (s *Server) resetDevice(c *rc, tx pgx.Tx, d devRow, resp *map[string]any) error {
+	if !auth.Can(c.role, auth.PermDeviceManage) {
+		return forbidden("reset discards the device's data and needs device.manage")
+	}
+	var snapID, snapWorker, snapStatus string
+	var spec []byte
+	if err := tx.QueryRow(c.ctx, `SELECT coalesce(d.from_snapshot_id::text,''), coalesce(s.worker_id::text,''), coalesce(s.status,''), d.requested_spec
+		FROM devices d LEFT JOIN snapshots s ON s.id=d.from_snapshot_id WHERE d.id=$1`, d.ID).Scan(&snapID, &snapWorker, &snapStatus, &spec); err != nil {
+		return err
+	}
+	if snapID == "" {
+		return conflict("no_template", "only devices created from a snapshot can be reset")
+	}
+	if snapStatus != "ready" {
+		return conflict("snapshot_not_ready", "the device's snapshot is %s", snapStatus)
+	}
+	if snapWorker != d.WorkerID {
+		return conflict("snapshot_elsewhere", "the device's snapshot is on another worker")
+	}
+	if d.WorkerStatus != "online" {
+		return conflict("worker_offline", "the device's worker is offline")
+	}
+	if d.State == adapters.StateProvisioning || d.State == adapters.StateDeleting {
+		return conflict("invalid_state", "device is %s", d.State)
+	}
+	if prev, err := inflight(c.ctx, tx, d.ID, contracts.OpRestore); err != nil {
+		return err
+	} else if prev != "" {
+		*resp = map[string]any{"operation_id": prev, "deduplicated": true}
+		return nil
+	}
+	var sp adapters.Spec
+	_ = json.Unmarshal(spec, &sp)
+	opID, err := s.enqueueOp(c.ctx, tx, opSpec{TenantID: c.tenantID, Kind: contracts.OpRestore, WorkerID: d.WorkerID, DeviceID: d.ID,
+		Payload: contracts.DevicePayload{Spec: sp, SnapshotID: snapID}, Idempotent: true, CreatedBy: c.user.ID, Correlation: c.reqID})
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(c.ctx, `UPDATE devices SET desired_state='stopped', state='provisioning', state_changed_at=now(), updated_at=now() WHERE id=$1`, d.ID); err != nil {
+		return err
+	}
+	*resp = map[string]any{"operation_id": opID}
+	return c.audit(s, tx, "device.reset", "device", d.ID, map[string]any{"snapshot_id": snapID})
 }
 
 func (s *Server) cloneDevice(c *rc) error {

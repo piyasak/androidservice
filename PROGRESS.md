@@ -72,6 +72,13 @@ The desktop app now offers real Android: through its own API a real device was c
 17.6 s, streamed live frames, and restarted from its snapshot in 3.3 s. Full `make test` passes (17 packages);
 desktop self-test 8/8.
 
+Templates, clones and reset (2026-12-12): with a real emulator through the desktop API
+(`AVD_INTEGRATION=1 go test -run TestDesktopCoreRealTemplate ./services/control-plane/localcore`, PASS 40.6 s),
+a golden device cold-booted in 16.6 s, became a template in 0.2 s, was cloned in 3.9 s, started in 3.3 s and
+was reset to its template in 5.3 s. Through the adapter alone: clone 4.7 s using 18 MB of disk (copy-on-write)
+and loading the quick-boot snapshot, reset 8.7 s. A device signed into an account cannot become a template
+(PRD F11). Full `make test` passes; `make web-test` 31/31; desktop self-test 8/8 (rebuilt app).
+
 ## Desktop app, ADR 0006 phase 1 (2026-12-10)
 Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
 results say nothing about Android Emulator performance.

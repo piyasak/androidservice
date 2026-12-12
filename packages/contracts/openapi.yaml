@@ -227,7 +227,7 @@ paths:
       tags: [devices]
       x-permission: device.operate
       parameters: [{$ref: '#/components/parameters/id'}]
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [action], properties: {action: {type: string, enum: [start, stop, restart, clear_quarantine]}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [action], properties: {action: {type: string, enum: [start, stop, restart, reset, clear_quarantine], description: "reset returns a device cloned from a snapshot to that snapshot (discards everything since)"}}}}}}
       responses: {'202': {$ref: '#/components/responses/Object'}, '200': {$ref: '#/components/responses/Object'}, '409': {$ref: '#/components/responses/Error'}}
   /api/v1/devices/{id}/sessions:
     post:
@@ -536,6 +536,7 @@ components:
         name: {type: string}
         state: {type: string, enum: [pending, provisioning, stopped, starting, running, stopping, error, deleting, deleted, unknown]}
         desired_state: {type: string}
+        from_snapshot_id: {type: string, format: uuid, nullable: true, description: "snapshot this device was cloned from; such devices can be reset"}
         engine: {type: string, enum: [mock, redroid, avd, cuttlefish, adb]}
         is_mock: {type: boolean}
         worker_id: {type: [string, 'null']}
