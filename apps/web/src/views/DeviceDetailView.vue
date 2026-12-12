@@ -45,6 +45,15 @@ const action = useAction(async (a: string) => {
   await dev.reload(true)
 })
 
+// Reset to the template this device was cloned from
+const showReset = ref(false)
+const reset = useAction(async () => {
+  await api.post(`/devices/${props.id}/actions`, { action: 'reset' })
+  showReset.value = false
+  toast('Resetting to template')
+  await dev.reload(true)
+})
+
 // Delete
 const showDelete = ref(false)
 const del = useAction(async () => {
@@ -122,6 +131,14 @@ const spec = computed(() => dev.data.value?.observed_spec ?? dev.data.value?.req
           <Button :disabled="dev.data.value.state !== 'running'" :loading="action.busy.value" @click="action.run('restart')">Restart</Button>
           <Button v-if="dev.data.value.quarantined" variant="primary" @click="action.run('clear_quarantine')">Clear quarantine</Button>
         </template>
+        <Button
+          v-if="s.can('device.manage') && dev.data.value.from_snapshot_id"
+          :disabled="dev.data.value.state === 'provisioning' || dev.data.value.state === 'deleting'"
+          title="Discard everything since this device was created from its template"
+          @click="showReset = true"
+        >
+          Reset to template
+        </Button>
         <Button v-if="s.can('device.manage')" variant="danger" @click="showDelete = true">Delete</Button>
       </PageHeader>
       <div class="-mt-3 mb-4 flex flex-wrap items-center gap-2 text-sm">
@@ -277,6 +294,16 @@ const spec = computed(() => dev.data.value?.observed_spec ?? dev.data.value?.req
         </Card>
       </div>
 
+      <ConfirmDialog
+        :open="showReset"
+        title="Reset to template"
+        :message="`${dev.data.value.name} goes back to its template: apps and changes made since are discarded, and app data is cleared. It ends stopped.`"
+        confirm-label="Reset device"
+        :busy="reset.busy.value"
+        :error="reset.error.value"
+        @close="showReset = false"
+        @confirm="reset.run()"
+      />
       <ConfirmDialog
         :open="showDelete"
         title="Delete device"

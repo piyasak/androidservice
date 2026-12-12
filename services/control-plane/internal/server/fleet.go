@@ -40,7 +40,7 @@ func (s *Server) limits(ctx context.Context, tx pgx.Tx, tenantID string) (entitl
 const deviceCols = `d.id, d.name, d.engine, d.state, d.desired_state, d.worker_id, w.name AS worker_name, w.status AS worker_status,
 	d.profile_id, p.name AS profile_name, d.image_id, i.name AS image_name, d.requested_spec, d.observed_spec, d.labels,
 	d.last_error, d.quarantined, d.restart_count, d.secrets_used, d.state_changed_at, d.created_at, d.updated_at,
-	(d.engine = 'mock') AS is_mock`
+	d.from_snapshot_id, (d.engine = 'mock') AS is_mock`
 
 const deviceFrom = ` FROM devices d LEFT JOIN workers w ON w.id=d.worker_id JOIN device_profiles p ON p.id=d.profile_id JOIN android_images i ON i.id=d.image_id `
 
