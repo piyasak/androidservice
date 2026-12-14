@@ -105,8 +105,9 @@ before then.
   - requires a random token generated at each launch;
   - checks the `Host` and `Origin` headers, to block browser CSRF and DNS rebinding against localhost.
 - **ADB, gRPC and emulator console** stay on loopback. The emulator's gRPC uses its token authentication.
-- **Running programs:** external processes (emulator, adb, sdkmanager, avdmanager) run only through
-  `adapters/execx`, with an allowlist and validated arguments.
+- **Running programs:** external processes (emulator, adb) run only through `adapters/execx`, with an
+  allowlist and validated arguments. sdkmanager and avdmanager are not used (they need Java): the app writes
+  AVD files itself and installs SDK packages with `adapters/avd/sdksetup`.
 - **Data:** secrets are encrypted at rest, with the key in the macOS Keychain or the Windows Credential
   Manager (DPAPI). Screen content is not logged.
 - The ground rules in `CLAUDE.md` are unchanged:
@@ -283,8 +284,23 @@ accepted by the owner): emulator 37.3.10, platform-tools 37.0.3, `system-images;
   cold boot 16.6 s, stop 3.4 s, template ready 0.2 s, clone ready 3.9 s, clone running 3.3 s, reset 5.3 s.
   Without the snapshot rewrite a clone took 13.9 s, cold-booted and used 2.5 GB. Copy-on-write is macOS
   only; other hosts get an error for now.
-- **Not yet:** first-launch SDK setup in the app (today the SDK is installed from the command line), gRPC
-  frames (frames are adb screenshots sent as PNG, about 0.7 MB each), capacity (max stable instances),
+- **First-launch Android setup (2026-12-14):** on first launch, while real Android is missing, the app opens
+  *Set up real Android*: the packages and their sizes, each Google licence in full with its own checkbox,
+  then one button. `adapters/avd/sdksetup` downloads platform-tools, the emulator and the Android 15 Google
+  Play image from `dl.google.com` (stable channel only), checks size and the repository's SHA-1, unpacks
+  with real-path checks (no zip slip, no escaping symlinks) and moves each package into place only when
+  complete. Install refuses to start until every licence the packages need has an acceptance with the
+  SHA-256 of the exact text shown; acceptances are kept in the app's data folder
+  (`android-sdk-licences.json`). It also writes each package's `package.xml` as sdkmanager does: without
+  the system image's one, the guest's UI tree dump failed (2 of 2 boots), and with it, it worked (3 of 3).
+  When the install ends, the engine re-reads the SDK and the worker reports it at once, with no restart.
+  The routes are `/desktop/android-sdk` (status), `/install` and `/cancel`, reached only through the
+  webview. Real run on the owner's Mac into an empty folder: 2.12 GB downloaded and installed in 1 min 41 s
+  (3.5 GB on disk); an emulator from that SDK cold-booted in 16.4–17.5 s with a 34-node UI tree. Desktop
+  self-test 9/9 with the owner's SDK (state `installed`) and with an empty SDK folder (`needs_setup`, 3
+  packages, 2 licences). Not yet: resuming a broken download (it starts again), a free-disk check before
+  starting.
+- **Not yet:** gRPC frames (frames are adb screenshots sent as PNG, about 0.7 MB each), capacity (max stable instances),
   Windows (2b).
 
 ### Phases 2b–5

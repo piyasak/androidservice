@@ -86,7 +86,8 @@ refuses to read files outside the project.
 DroidFleet Desktop ([ADR 0006](docs/adr/0006-desktop-application.md)) runs the whole product on one
 machine. Targets are macOS 13+ on Apple Silicon and Windows 10/11 x64, with 16 GB RAM minimum.
 
-**Phase 1 status: mock engine only. No Android runs yet; phase 2 adds the Android Emulator.**
+**Status: real Android (Android Emulator, Android 15 Google Play image) on Apple Silicon Macs (phase 2a);
+Windows still runs simulated (MOCK) devices only.**
 
 One process holds:
 - the Wails window;
@@ -117,8 +118,13 @@ open apps/desktop/build/DroidFleet.app
 
 - **First launch** shows a short splash while PostgreSQL is downloaded and initialised; later launches are
   faster.
-- **The app opens** on Overview, with no login. Create a device under **Devices → New device**, then use
-  **Live → Take control** on it to see the simulated screen and the recorder.
+- **Android setup** opens on first launch. It lists what will be downloaded from Google (about 2.2 GB:
+  platform-tools, the emulator and the Android 15 Google Play image), shows each Google licence in full,
+  and installs into `~/Library/Android/sdk` (or `$ANDROID_SDK_ROOT`) once you tick and accept them. No
+  Terminal, Java or sdkmanager is needed. "Skip for now" keeps simulated devices only; Settings → Real
+  Android opens setup again. An SDK you already installed with sdkmanager is used as is.
+- **The app opens** on Overview, with no login. Create a device under **Devices → New device** (image
+  `android-15-google-play-arm64` for real Android), then use **Live → Take control** on it.
 - **Logs** are in `~/Library/Application Support/DroidFleet/logs/`.
 - **An app you built on your own Mac** opens normally. A copied or downloaded unsigned build needs
   right-click → Open the first time.
