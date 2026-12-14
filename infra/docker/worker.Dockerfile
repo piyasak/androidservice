@@ -2,7 +2,7 @@
 # Worker image for the MOCK engine (demo/CI). Real engines (Redroid, Cuttlefish, AVD, ADB) need
 # host access (docker socket, /dev/binder, /dev/kvm, USB) and are deployed on the worker host
 # itself; see docs/runbooks/worker-host-setup.md. This image deliberately has no docker or adb.
-FROM golang:1.26-alpine AS go
+FROM golang:1.27-alpine AS go
 WORKDIR /src
 ENV CGO_ENABLED=0
 COPY go.mod go.sum ./
