@@ -55,6 +55,7 @@ type Agent struct {
 	draining bool
 	runs     map[string]context.CancelFunc // run id -> cancel
 	link     *link
+	reprobe  chan struct{}
 }
 
 // New builds an agent with the given runtimes (engine -> adapter).
@@ -73,7 +74,16 @@ func New(cfg Config, runtimes map[string]adapters.Runtime, simulatedCapacityMB i
 		hc = newHTTP()
 	}
 	return &Agent{cfg: cfg, c: &Client{Base: cfg.ControlPlane, HTTP: hc}, runtimes: runtimes, simCapMB: simulatedCapacityMB,
-		caps: map[string]adapters.Capabilities{}, runs: map[string]context.CancelFunc{}}
+		caps: map[string]adapters.Capabilities{}, runs: map[string]context.CancelFunc{}, reprobe: make(chan struct{}, 1)}
+}
+
+// Reprobe asks the running agent to probe its engines and report them now, instead of at the next
+// five-minute probe (for example after the desktop app installed the Android SDK).
+func (a *Agent) Reprobe() {
+	select {
+	case a.reprobe <- struct{}{}:
+	default:
+	}
 }
 
 type credFile struct {
@@ -140,6 +150,11 @@ func (a *Agent) Run(ctx context.Context) error {
 				return
 			case <-probeT.C:
 				a.probe(ctx)
+			case <-a.reprobe:
+				a.probe(ctx)
+				if err := a.heartbeat(ctx); err != nil {
+					slog.Warn("heartbeat after reprobe failed", "err", err)
+				}
 			case <-t.C:
 				if err := a.heartbeat(ctx); err != nil {
 					if errors.Is(err, ErrUnauthorized) {
