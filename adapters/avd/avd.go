@@ -68,9 +68,11 @@ type template struct {
 
 // Adapter implements adapters.Runtime with the Android Emulator.
 type Adapter struct {
-	o    Options
-	mu   sync.Mutex
-	proc map[string]*execx.Process // running emulators started by this adapter
+	o         Options
+	ownRunner bool         // the runner was built from SDKRoot here, so Refresh may rebuild it
+	rmu       sync.RWMutex // guards o.Runner
+	mu        sync.Mutex
+	proc      map[string]*execx.Process // running emulators started by this adapter
 }
 
 var (
@@ -129,16 +131,48 @@ func New(o Options) *Adapter {
 	if o.Ports == 0 {
 		o.Ports = 5580
 	}
-	if o.Runner == nil {
-		o.Runner = execx.NewRunner([]string{"emulator", "adb"}, map[string]string{
-			"emulator": existing(filepath.Join(o.SDKRoot, "emulator", exe("emulator"))),
-			"adb":      existing(filepath.Join(o.SDKRoot, "platform-tools", exe("adb"))),
-		})
-		o.Runner.Timeout = 2 * time.Minute
+	own := o.Runner == nil
+	if own {
+		o.Runner = sdkRunner(o.SDKRoot)
 	}
-	o.Runner.Env = append(o.Runner.Env, "ANDROID_SDK_ROOT="+o.SDKRoot, "ANDROID_HOME="+o.SDKRoot,
-		"ANDROID_AVD_HOME="+filepath.Join(o.DataDir, "avd"))
-	return &Adapter{o: o, proc: map[string]*execx.Process{}}
+	o.Runner.Env = append(o.Runner.Env, toolEnv(o)...)
+	return &Adapter{o: o, ownRunner: own, proc: map[string]*execx.Process{}}
+}
+
+func sdkRunner(root string) *execx.Runner {
+	r := execx.NewRunner([]string{"emulator", "adb"}, map[string]string{
+		"emulator": existing(filepath.Join(root, "emulator", exe("emulator"))),
+		"adb":      existing(filepath.Join(root, "platform-tools", exe("adb"))),
+	})
+	r.Timeout = 2 * time.Minute
+	return r
+}
+
+func toolEnv(o Options) []string {
+	return []string{"ANDROID_SDK_ROOT=" + o.SDKRoot, "ANDROID_HOME=" + o.SDKRoot,
+		"ANDROID_AVD_HOME=" + filepath.Join(o.DataDir, "avd")}
+}
+
+// SDKRoot is the Android SDK folder the adapter uses.
+func (a *Adapter) SDKRoot() string { return a.o.SDKRoot }
+
+func (a *Adapter) runner() *execx.Runner {
+	a.rmu.RLock()
+	defer a.rmu.RUnlock()
+	return a.o.Runner
+}
+
+// Refresh looks for the SDK tools again, so tools installed while the app runs (first-launch setup) are used
+// without a restart. It does nothing when the caller supplied its own Runner.
+func (a *Adapter) Refresh() {
+	if !a.ownRunner {
+		return
+	}
+	r := sdkRunner(a.o.SDKRoot)
+	r.Env = toolEnv(a.o)
+	a.rmu.Lock()
+	a.o.Runner = r
+	a.rmu.Unlock()
 }
 
 // existing returns p if it is a file, so a missing SDK binary falls back to PATH lookup.
@@ -198,8 +232,11 @@ func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 	default:
 		reasons = append(reasons, "unsupported host OS "+a.o.GOOS)
 	}
+	if !a.runner().Has("emulator") || !a.runner().Has("adb") {
+		a.Refresh()
+	}
 	for _, b := range []string{"emulator", "adb"} {
-		if !a.o.Runner.Has(b) {
+		if !a.runner().Has(b) {
 			reasons = append(reasons, b+" not found (install the Android SDK packages emulator and platform-tools)")
 		}
 	}
@@ -478,7 +515,7 @@ func (a *Adapter) removeAVD(id string) {
 
 // online reports whether adb sees the device as attached.
 func (a *Adapter) online(ctx context.Context, port int) bool {
-	devs, err := adbx.Devices(ctx, a.o.Runner)
+	devs, err := adbx.Devices(ctx, a.runner())
 	return err == nil && devs[serial(port)] == "device"
 }
 
@@ -547,7 +584,7 @@ func (a *Adapter) Start(ctx context.Context, id string) (adapters.Observed, erro
 	if a.running(id) == nil {
 		args := []string{"-avd", avdName(id), "-port", strconv.Itoa(m.Port), "-no-window", "-no-audio", "-no-boot-anim",
 			"-gpu", a.o.GPU, "-no-metrics"}
-		p, err := a.o.Runner.Start("emulator", filepath.Join(a.devDir(id), "emulator.log"), args...)
+		p, err := a.runner().Start("emulator", filepath.Join(a.devDir(id), "emulator.log"), args...)
 		if err != nil {
 			return o, adapters.Errf(adapters.CodeUnavailable, "start", "%v", err)
 		}
@@ -558,7 +595,7 @@ func (a *Adapter) Start(ctx context.Context, id string) (adapters.Observed, erro
 	p := a.running(id)
 	bctx, cancel := context.WithTimeout(ctx, a.o.BootWait)
 	defer cancel()
-	dev := &adbx.ADB{R: a.o.Runner, Serial: serial(m.Port)}
+	dev := &adbx.ADB{R: a.runner(), Serial: serial(m.Port)}
 	for !(a.online(bctx, m.Port) && dev.Booted(bctx)) {
 		select {
 		case <-bctx.Done():
@@ -598,7 +635,7 @@ func (a *Adapter) Stop(ctx context.Context, id string) (adapters.Observed, error
 			m.Accounts, m.AccountsChecked = n, true
 			_ = a.writeMeta(m)
 		}
-		_, _ = a.o.Runner.Run(ctx, "adb", "-s", serial(m.Port), "emu", "kill")
+		_, _ = a.runner().Run(ctx, "adb", "-s", serial(m.Port), "emu", "kill")
 	}
 	if p != nil {
 		select {
@@ -645,7 +682,7 @@ func (a *Adapter) adb(ctx context.Context, op, id string) (*adbx.ADB, error) {
 	if o.State != adapters.StateRunning {
 		return nil, adapters.Errf(adapters.CodeConflict, op, "device is %s, not running", o.State)
 	}
-	return &adbx.ADB{R: a.o.Runner, Serial: o.Endpoint}, nil
+	return &adbx.ADB{R: a.runner(), Serial: o.Endpoint}, nil
 }
 
 func (a *Adapter) InstallApp(ctx context.Context, id string, app adapters.AppRef) error {
@@ -717,7 +754,7 @@ var reAccounts = regexp.MustCompile(`(?m)^\s*Accounts:\s*([0-9]+)`)
 
 // accounts returns how many accounts Android's account manager holds (for every user).
 func (a *Adapter) accounts(ctx context.Context, port int) (int, error) {
-	res, err := a.o.Runner.Run(ctx, "adb", "-s", serial(port), "shell", "dumpsys", "account")
+	res, err := a.runner().Run(ctx, "adb", "-s", serial(port), "shell", "dumpsys", "account")
 	if err != nil {
 		return 0, err
 	}
@@ -846,7 +883,7 @@ func (a *Adapter) scrub(ctx context.Context, id string) error {
 		return err
 	}
 	m, _ := a.readMeta(id)
-	res, err := a.o.Runner.Run(ctx, "adb", "-s", serial(m.Port), "shell", "pm", "list", "packages", "-3")
+	res, err := a.runner().Run(ctx, "adb", "-s", serial(m.Port), "shell", "pm", "list", "packages", "-3")
 	if err != nil {
 		_, _ = a.Stop(ctx, id)
 		return adapters.Errf(adapters.CodeUnavailable, "restore", "list apps: %v", err)
@@ -856,7 +893,7 @@ func (a *Adapter) scrub(ctx context.Context, id string) error {
 		if pkg == "" || adapters.ValidPackage("restore", pkg) != nil {
 			continue
 		}
-		if _, err := a.o.Runner.Run(ctx, "adb", "-s", serial(m.Port), "shell", "pm", "clear", pkg); err != nil {
+		if _, err := a.runner().Run(ctx, "adb", "-s", serial(m.Port), "shell", "pm", "clear", pkg); err != nil {
 			_, _ = a.Stop(ctx, id)
 			return adapters.Errf(adapters.CodeUnavailable, "restore", "clear %s: %v", pkg, err)
 		}
