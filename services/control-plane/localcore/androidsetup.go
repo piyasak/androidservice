@@ -57,6 +57,9 @@ type setupStatus struct {
 func (s *androidSetup) status(ctx context.Context) setupStatus {
 	st := setupStatus{SDKRoot: s.opts.SDKRoot, Missing: sdksetup.Missing(s.opts.SDKRoot, s.opts.GOOS, s.opts.GOARCH),
 		Packages: []sdksetup.Package{}, Licenses: []setupLicense{}}
+	if st.Missing == nil {
+		st.Missing = []string{}
+	}
 	s.mu.Lock()
 	running, prog, lastErr := s.running, s.progress, s.lastErr
 	s.mu.Unlock()
