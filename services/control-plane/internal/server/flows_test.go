@@ -628,6 +628,20 @@ func TestSnapshotCloneCleanTemplateAndDrain(t *testing.T) {
 	e.waitState(admin, cloneID, "stopped") // restored from the template, not started
 	e.req(202, operator, "POST", "/api/v1/devices/"+cloneID+"/actions", map[string]any{"action": "start"})
 	e.waitState(admin, cloneID, "running")
+	if spec, _ := e.req(200, viewer, "GET", "/api/v1/devices/"+cloneID, nil)["requested_spec"].(map[string]any); spec["fresh_start"] != nil {
+		t.Fatalf("a clone is not fresh unless asked: %v", spec)
+	}
+	// A "fresh on every start" clone: the choice is recorded in its spec and the worker applies it.
+	fresh := e.req(202, admin, "POST", "/api/v1/devices/clone", map[string]any{"snapshot_id": snapID, "name": "snap-fresh", "fresh_start": true})["device_id"].(string)
+	e.waitState(admin, fresh, "stopped")
+	if spec, _ := e.req(200, viewer, "GET", "/api/v1/devices/"+fresh, nil)["requested_spec"].(map[string]any); spec["fresh_start"] != true {
+		t.Fatalf("fresh clone spec: %v", spec)
+	}
+	e.req(202, admin, "POST", "/api/v1/devices/"+fresh+"/actions", map[string]any{"action": "reset"})
+	e.waitState(admin, fresh, "stopped")
+	if spec, _ := e.req(200, viewer, "GET", "/api/v1/devices/"+fresh, nil)["requested_spec"].(map[string]any); spec["fresh_start"] != true {
+		t.Fatalf("a reset must keep fresh start: %v", spec)
+	}
 	if code, _ := e.call(acmeOwner, "POST", "/api/v1/devices/clone", map[string]any{"snapshot_id": snapID, "name": "steal"}); code != 404 {
 		t.Fatalf("cross-tenant clone: %d", code)
 	}
