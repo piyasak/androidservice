@@ -60,6 +60,8 @@ type Options struct {
 	// AndroidSDKRoot is where the real Android engine (avd) finds the emulator and system images
 	// (default avd.DefaultSDKRoot()). Without an SDK the engine reports why it is unavailable.
 	AndroidSDKRoot string
+	// AndroidRepoURL overrides Google's SDK repository for first-launch setup (tests only).
+	AndroidRepoURL string
 }
 
 // PGCacheEnv names the environment variable that overrides the PostgreSQL archive cache directory.
@@ -74,7 +76,12 @@ type Core struct {
 	owner server.LocalOwner
 	api   http.Handler
 
-	avd *avd.Adapter
+	avd   *avd.Adapter
+	setup *androidSetup
+
+	agentMu sync.Mutex
+	agent   *agent.Agent // the embedded worker currently running
+	runCtx  context.Context
 
 	memLn  *memListener
 	memSrv *http.Server
@@ -180,7 +187,7 @@ func Start(ctx context.Context, o Options) (c *Core, err error) {
 		return c, fmt.Errorf("bootstrap local owner: %w", err)
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
-	c.cancel = cancel
+	c.cancel, c.runCtx = cancel, runCtx
 	if err := c.srv.Start(runCtx); err != nil {
 		return c, err
 	}
@@ -196,6 +203,7 @@ func Start(ctx context.Context, o Options) (c *Core, err error) {
 	if err := c.startWorker(ctx, runCtx); err != nil {
 		return c, err
 	}
+	c.setup = c.newSetup()
 	return c, nil
 }
 
@@ -230,6 +238,7 @@ func (c *Core) startWorker(ctx, runCtx context.Context) error {
 			return fmt.Errorf("enroll embedded worker: %w", err)
 		}
 	}
+	c.setAgent(a)
 	c.agentWG.Add(1)
 	go func() {
 		defer c.agentWG.Done()
@@ -243,6 +252,7 @@ func (c *Core) startWorker(ctx, runCtx context.Context) error {
 				_ = os.Remove(credFile)
 				if na, e := mk(); e == nil {
 					a = na
+					c.setAgent(a)
 				}
 			}
 			select {
@@ -253,6 +263,12 @@ func (c *Core) startWorker(ctx, runCtx context.Context) error {
 		}
 	}()
 	return nil
+}
+
+func (c *Core) setAgent(a *agent.Agent) {
+	c.agentMu.Lock()
+	c.agent = a
+	c.agentMu.Unlock()
 }
 
 // Owner is the local owner (tenant and user ids).
@@ -282,6 +298,13 @@ func (c *Core) UIHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		switch {
+		case strings.HasPrefix(p, "/desktop/android-sdk"):
+			if c.setup == nil {
+				http.Error(w, "starting", http.StatusServiceUnavailable)
+				return
+			}
+			c.serveSetup(w, r)
+			return
 		case strings.HasPrefix(p, "/api/v1/worker/"), p == "/metrics":
 			http.NotFound(w, r) // worker protocol and metrics are not part of the UI surface
 			return
@@ -362,6 +385,10 @@ func (c *Core) Close() error {
 	c.closed = true
 	if c.cancel != nil {
 		c.cancel()
+	}
+	if c.setup != nil {
+		c.setup.stop()
+		c.setup.wait()
 	}
 	c.agentWG.Wait()
 	if c.avd != nil {

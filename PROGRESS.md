@@ -79,6 +79,14 @@ was reset to its template in 5.3 s. Through the adapter alone: clone 4.7 s using
 and loading the quick-boot snapshot, reset 8.7 s. A device signed into an account cannot become a template
 (PRD F11). Full `make test` passes; `make web-test` 31/31; desktop self-test 8/8 (rebuilt app).
 
+First-launch Android setup (2026-12-14): the desktop app downloads and installs the Android SDK packages
+itself after the owner accepts Google's licences on screen, with no Terminal or Java. Real run into an empty
+folder: 2.12 GB in 1 min 41 s; an emulator from it booted with a working UI tree. `go test ./adapters/avd/sdksetup`
+(fake repository: plan, acceptance, tampered archive, URL and zip/symlink escapes, package.xml layout);
+`TestDesktopCoreAndroidSetup` (routes, refusal without acceptance, install, worker sees real Android without a
+restart); the setup screen clicked through with Playwright; desktop self-test 9/9 with and without an SDK.
+Full `make test` passes (18 packages); `make web-test` 33/33. Details: [ADR 0006 §10](docs/adr/0006-desktop-application.md).
+
 ## Desktop app, ADR 0006 phase 1 (2026-12-10)
 Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
 results say nothing about Android Emulator performance.

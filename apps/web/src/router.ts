@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useSession } from '@/stores/session'
+import { androidSetup, setupSkipped } from '@/api/desktop'
 
 const routes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { public: true } },
@@ -16,11 +17,26 @@ const routes: RouteRecordRaw[] = [
   { path: '/alerts', name: 'alerts', component: () => import('@/views/AlertsView.vue') },
   { path: '/audit', name: 'audit', component: () => import('@/views/AuditView.vue'), meta: { perm: 'audit.read' } },
   { path: '/usage', name: 'usage', component: () => import('@/views/UsageView.vue'), meta: { server: true } },
+  { path: '/setup/android', name: 'android-setup', component: () => import('@/views/AndroidSetupView.vue'), meta: { desktop: true } },
   { path: '/settings', name: 'settings', component: () => import('@/views/SettingsView.vue') },
   { path: '/:pathMatch(.*)*', name: 'notfound', component: () => import('@/views/NotFoundView.vue') },
 ]
 
 export const router = createRouter({ history: createWebHistory(), routes })
+
+// Desktop first launch: once per app start, open Android setup if real Android is not installed yet and the
+// owner has not chosen "Skip for now". A failed check never blocks navigation.
+let setupChecked = false
+async function needsAndroidSetup(): Promise<boolean> {
+  if (setupChecked || setupSkipped()) return false
+  setupChecked = true
+  try {
+    const st = await androidSetup.status()
+    return st.state === 'needs_setup' || st.state === 'unavailable' || st.state === 'installing'
+  } catch {
+    return false
+  }
+}
 
 router.beforeEach(async (to) => {
   const s = useSession()
@@ -29,8 +45,10 @@ router.beforeEach(async (to) => {
     // Desktop: no login screen; server-only screens (worker enrollment, billing) are not part of the app.
     if (to.meta.public || to.meta.server) return { name: 'dashboard' }
     if (!s.me) await s.loadMe()
+    if (to.name !== 'android-setup' && (await needsAndroidSetup())) return { name: 'android-setup' }
     return true
   }
+  if (to.meta.desktop) return { name: 'dashboard' }
   if (to.meta.public) return true
   if (!s.token) return { name: 'login', query: { next: to.fullPath } }
   if (!s.me) {

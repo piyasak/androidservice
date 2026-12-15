@@ -121,6 +121,12 @@ const selftestJS = `(async () => {
     if (cfg.local_mode !== true || !cfg.ws_base) throw new Error('not in local mode: ' + JSON.stringify(cfg));
     r.ws_base = cfg.ws_base;
     step('local_mode');
+    const sres = await fetch('/desktop/android-sdk', { headers: { Accept: 'application/json' } });
+    const setup = await sres.json();
+    if (!sres.ok || !['installed', 'needs_setup', 'unavailable', 'unsupported', 'installing'].includes(setup.state)) {
+      throw new Error('android setup status: ' + sres.status + ' ' + JSON.stringify(setup).slice(0, 200));
+    }
+    step('android_setup_status', { state: setup.state, missing: setup.missing, licences: (setup.licenses || []).length });
     const ticket = (await api('POST', '/events/ticket', {})).ticket;
     await wsFirst(cfg.ws_base + '/api/v1/events?ticket=' + encodeURIComponent(ticket), false);
     step('events_websocket');

@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -367,5 +368,32 @@ func TestRetargetSnapshotsKeepsLengths(t *testing.T) {
 	}
 	if again, _ := os.ReadFile(filepath.Join(snap, "snapshot.pb")); !bytes.Equal(again, got) {
 		t.Fatal("unequal-length names must not be rewritten")
+	}
+}
+
+// TestProbeSeesToolsInstalledLater: tools put into the SDK while the app runs (first-launch setup) are picked
+// up by the next probe, without a new adapter.
+func TestProbeSeesToolsInstalledLater(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fakes")
+	}
+	sdk := t.TempDir()
+	t.Setenv("PATH", t.TempDir()) // no emulator or adb on PATH
+	a := New(Options{SDKRoot: sdk, DataDir: t.TempDir(), GOOS: "darwin", GOARCH: "arm64"})
+	if c := a.Probe(context.Background()); c.Supported {
+		t.Fatalf("empty SDK supported: %v", c.Reasons)
+	}
+	for _, p := range []string{"emulator/emulator", "platform-tools/adb"} {
+		f := filepath.Join(sdk, p)
+		_ = os.MkdirAll(filepath.Dir(f), 0o755)
+		if err := os.WriteFile(f, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	img := filepath.Join(sdk, "system-images", "android-35", "google_apis_playstore", "arm64-v8a")
+	_ = os.MkdirAll(img, 0o755)
+	_ = os.WriteFile(filepath.Join(img, "system.img"), []byte("x"), 0o644)
+	if c := a.Probe(context.Background()); !c.Supported || len(c.AndroidVers) != 1 || c.AndroidVers[0] != "15" {
+		t.Fatalf("after install: %+v", c)
 	}
 }

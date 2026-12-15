@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import { api } from '@/api/client'
 import type { Role, TenantInfo } from '@/api/types'
 import { useSession } from '@/stores/session'
@@ -13,6 +14,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Modal from '@/components/ui/Modal.vue'
 import StateView from '@/components/ui/StateView.vue'
 import ErrorText from '@/components/ui/ErrorText.vue'
+import { androidSetup } from '@/api/desktop'
 
 interface Member {
   id: string
@@ -25,6 +27,14 @@ interface Member {
 
 const s = useSession()
 const roles: Role[] = ['owner', 'admin', 'operator', 'viewer', 'auditor']
+const android = useResource(() => (s.localMode ? androidSetup.status() : Promise.resolve(null)))
+const androidLabel: Record<string, string> = {
+  installed: 'Ready',
+  needs_setup: 'Not set up',
+  installing: 'Installing…',
+  unavailable: 'Not set up (download server unreachable)',
+  unsupported: 'Not available on this computer',
+}
 const tenant = useResource(() => api.get<TenantInfo>('/settings'))
 const users = useResource(() => (s.localMode ? Promise.resolve({ items: [] as Member[] }) : api.get<{ items: Member[] }>('/users')))
 const form = reactive({ artifact_retention_days: 14, ai_enabled: false, reserve_pct: 20 })
@@ -89,6 +99,13 @@ const remove = useAction(async (u: Member) => {
           <p v-else class="text-xs text-muted">Only owners can change tenant settings.</p>
         </form>
       </StateView>
+    </Card>
+    <Card v-if="s.localMode" title="Real Android" data-testid="android-card">
+      <template #actions><RouterLink to="/setup/android" class="text-sm text-brand hover:underline">Open Android setup</RouterLink></template>
+      <p class="text-sm">
+        Status: <span class="font-medium">{{ android.data.value ? androidLabel[android.data.value.state] : '…' }}</span>
+      </p>
+      <p v-if="android.data.value" class="mt-1 text-xs text-muted">Android SDK: <code>{{ android.data.value.sdk_root }}</code></p>
     </Card>
     <Card v-if="!s.localMode" title="Members">
       <template #actions><Button v-if="s.can('user.manage')" size="sm" variant="primary" @click="showAdd = true">Add member</Button></template>
