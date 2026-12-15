@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { api } from '@/api/client'
-import type { App, Image, Integration, Profile, SecretRef } from '@/api/types'
+import type { App, HardwarePreset, Image, Integration, Profile, SecretRef, Worker } from '@/api/types'
 import { useSession } from '@/stores/session'
 import { useAction, useResource } from '@/composables/useResource'
 import { toast } from '@/composables/toast'
@@ -36,6 +36,7 @@ const tabs = [
 ]
 
 const profiles = useResource(() => api.get<{ items: Profile[] }>('/profiles'))
+const presets = useResource(() => api.get<{ items: HardwarePreset[] }>('/hardware-presets'))
 const images = useResource(() => api.get<{ items: Image[] }>('/images'))
 const apps = useResource(() => api.get<{ items: App[] }>('/apps'))
 const secrets = useResource(() => api.get<{ items: SecretRef[] }>('/secrets'))
@@ -44,7 +45,24 @@ const snapshots = useResource(() => api.get<{ items: Snapshot[] }>('/snapshots')
 
 // Profiles
 const showProfile = ref(false)
-const pf = reactive({ name: '', cpu_cores: 2, ram_mb: 2048, disk_gb: 8, width: 1080, height: 2340, dpi: 420, abi: 'x86_64', android_version: '14' })
+const pf = reactive({ preset: '', name: '', cpu_cores: 2, ram_mb: 2048, disk_gb: 8, width: 1080, height: 2340, dpi: 420, abi: 'x86_64' })
+const presetName = (id?: string) => presets.data.value?.items.find((p) => p.id === id)?.name
+const selectedPreset = () => presets.data.value?.items.find((p) => p.id === pf.preset)
+// Choosing a class fills in its hardware (and its id as the name, unless one was typed).
+function applyPreset() {
+  const p = selectedPreset()
+  if (!p) return
+  if (!pf.name || presets.data.value?.items.some((x) => x.id === pf.name)) pf.name = p.id
+  Object.assign(pf, { cpu_cores: p.cpu_cores, ram_mb: p.ram_mb, disk_gb: p.disk_gb, width: p.width, height: p.height, dpi: p.dpi })
+}
+async function openProfile() {
+  showProfile.value = true
+  // New profiles default to the ABI the workers run natively (in the desktop app, this computer's CPU).
+  const w = await api.get<{ items: Worker[] }>('/workers').catch(() => null)
+  const arch = w?.items.find((x) => x.status === 'online')?.arch
+  if (arch === 'arm64') pf.abi = 'arm64-v8a'
+  else if (arch === 'amd64') pf.abi = 'x86_64'
+}
 const createProfile = useAction(async () => {
   await api.post('/profiles', { ...pf })
   showProfile.value = false
@@ -144,15 +162,15 @@ const clone = useAction(async () => {
   <PageHeader title="Catalog" description="Approved building blocks for devices and workflows." />
   <Tabs v-model="tab" :tabs="tabs" />
 
-  <Card v-if="tab === 'profiles'" title="Device profiles" subtitle="Hardware shape requested for a device. Workers report what they actually provide.">
-    <template #actions><Button v-if="s.can('catalog.manage')" size="sm" variant="primary" @click="showProfile = true">New profile</Button></template>
+  <Card v-if="tab === 'profiles'" title="Device profiles" subtitle="Hardware a device gets: screen, memory, CPUs and storage. The Android version comes from the image.">
+    <template #actions><Button v-if="s.can('catalog.manage')" size="sm" variant="primary" @click="openProfile()">New profile</Button></template>
     <StateView :loading="profiles.loading.value" :error="profiles.error.value" :empty="!profiles.data.value?.items.length" @retry="profiles.reload()">
       <table>
-        <thead><tr><th>Name</th><th>CPU</th><th>RAM</th><th>Disk</th><th>Screen</th><th>ABI</th><th>Android</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Class</th><th>CPU</th><th>RAM</th><th>Disk</th><th>Screen</th><th>ABI</th><th></th></tr></thead>
         <tbody>
           <tr v-for="p in profiles.data.value?.items" :key="p.id">
-            <td class="font-medium">{{ p.name }}</td><td>{{ p.cpu_cores }}</td><td>{{ p.ram_mb }} MB</td><td>{{ p.disk_gb }} GB</td>
-            <td>{{ p.width }}×{{ p.height }} @{{ p.dpi }}</td><td>{{ p.abi }}</td><td>{{ p.android_version }}</td>
+            <td class="font-medium">{{ p.name }}</td><td class="text-muted">{{ presetName(p.preset) ?? 'Custom' }}</td><td>{{ p.cpu_cores }}</td><td>{{ p.ram_mb }} MB</td><td>{{ p.disk_gb }} GB</td>
+            <td>{{ p.width }}×{{ p.height }} @{{ p.dpi }}</td><td>{{ p.abi }}</td>
             <td class="text-right"><Button v-if="s.can('catalog.manage')" size="sm" variant="ghost" @click="delProfile.run(p)">Delete</Button></td>
           </tr>
         </tbody>
@@ -247,6 +265,14 @@ const clone = useAction(async () => {
   <!-- Dialogs -->
   <Modal :open="showProfile" title="New device profile" @close="showProfile = false">
     <form id="pf" class="grid grid-cols-2 gap-3" @submit.prevent="createProfile.run()">
+      <div class="col-span-2 space-y-1">
+        <label for="pf-preset">Start from</label>
+        <select id="pf-preset" v-model="pf.preset" class="w-full" @change="applyPreset()">
+          <option value="">Custom</option>
+          <option v-for="p in presets.data.value?.items" :key="p.id" :value="p.id">{{ p.name }}</option>
+        </select>
+        <p class="text-xs text-muted">{{ selectedPreset()?.description ?? 'Set every value yourself.' }} Classes describe hardware only, never a real make or model.</p>
+      </div>
       <div class="col-span-2 space-y-1"><label for="pf-name">Name</label><input id="pf-name" v-model="pf.name" required class="w-full" /></div>
       <div class="space-y-1"><label for="pf-cpu">vCPU</label><input id="pf-cpu" v-model.number="pf.cpu_cores" type="number" min="1" max="16" class="w-full" /></div>
       <div class="space-y-1"><label for="pf-ram">RAM (MB)</label><input id="pf-ram" v-model.number="pf.ram_mb" type="number" min="512" max="16384" class="w-full" /></div>
@@ -255,7 +281,6 @@ const clone = useAction(async () => {
       <div class="space-y-1"><label for="pf-w">Width</label><input id="pf-w" v-model.number="pf.width" type="number" class="w-full" /></div>
       <div class="space-y-1"><label for="pf-h">Height</label><input id="pf-h" v-model.number="pf.height" type="number" class="w-full" /></div>
       <div class="space-y-1"><label for="pf-abi">ABI</label><select id="pf-abi" v-model="pf.abi" class="w-full"><option>x86_64</option><option>arm64-v8a</option></select></div>
-      <div class="space-y-1"><label for="pf-av">Android version</label><input id="pf-av" v-model="pf.android_version" class="w-full" /></div>
       <ErrorText :error="createProfile.error.value" class="col-span-2" />
     </form>
     <template #footer><Button @click="showProfile = false">Cancel</Button><Button type="submit" form="pf" variant="primary" :loading="createProfile.busy.value">Create</Button></template>
