@@ -301,7 +301,28 @@ accepted by the owner): emulator 37.3.10, platform-tools 37.0.3, `system-images;
   packages, 2 licences). Not yet: resuming a broken download (it starts again), a free-disk check before
   starting.
 - **Not yet:** gRPC frames (frames are adb screenshots sent as PNG, about 0.7 MB each), capacity (max stable instances),
-  Windows (2b).
+  Windows on a real PC (2b, below).
 
-### Phases 2b–5
-Not started. Phase 2b needs the owner's Windows PC.
+### Phase 2b (Windows): code ready 2026-12-15, not yet run on a Windows PC
+Written and tested from the Mac and CI; **no Android has booted on Windows yet**. That needs the owner's
+Windows PC (virtualization on), because hosted CI runners are not expected to offer WHPX.
+- **Host check:** on Windows the engine runs the emulator's own `-accel-check` (WHPX, or AEHD where Hyper-V
+  is absent) and, when it fails, reports the emulator's message plus the admin steps (turn on *Windows
+  Hypervisor Platform* and restart, or install AEHD; enable virtualization in firmware). The app never
+  changes these itself. The setup screen shows this instead of "ready" when acceleration is missing.
+- **SDK:** the default folder is `%LOCALAPPDATA%\Android\Sdk`, where Android Studio installs it, so an
+  existing SDK is reused. First-launch setup plans, for windows/amd64 against Google's live repository:
+  platform-tools 37.0.3 (8.2 MB), emulator 37.3.10 (457 MB), `system-images;android-35;google_apis_playstore;x86_64`
+  r9 (1.76 GB), one licence (`android-sdk-license`), 2.23 GB in all. The Windows archives contain no
+  symlinks and no unsafe paths (their central directories were read over HTTP range requests).
+- **Catalog:** the desktop app offers only its own CPU's entry (`phone-x86_64` / `android-15-google-play-x86_64`
+  on a PC); a server tenant gets both entries, unapproved.
+- **Templates and clones** work, but without copy-on-write: a clone is a full copy of the AVD (about 6 GB)
+  until ReFS/Dev Drive block cloning is added.
+- **CI:** each desktop runner now reports the emulator's acceleration check in the job summary
+  (informational).
+- **To verify on the owner's PC:** first-launch setup, a cold boot, a snapshot start, live frames, a clone and
+  reset, and the per-device resources, as was done on the Mac.
+
+### Phases 3–5
+Not started.
