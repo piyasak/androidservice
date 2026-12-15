@@ -146,3 +146,21 @@ func TestAVDIntegrationTemplate(t *testing.T) {
 	step("clone stop", func() error { _, err := a.Stop(ctx, "c0000000-0000-0000-0000-000000000002"); return err })
 	t.Logf("disk used: template %d MB, clone after its first boot %d MB (free-space deltas)", free0-free1, free1-free2)
 }
+
+// TestAccelHostReport reports what the emulator on this host says about hardware acceleration, and the
+// engine's probe. Informational, never fails. Opt-in: AVD_ACCEL_REPORT=1 (CI runs it on each desktop runner).
+func TestAccelHostReport(t *testing.T) {
+	if os.Getenv("AVD_ACCEL_REPORT") != "1" {
+		t.Skip("set AVD_ACCEL_REPORT=1")
+	}
+	a := New(Options{DataDir: t.TempDir()})
+	t.Logf("sdk root: %s", a.SDKRoot())
+	if !a.runner().Has("emulator") {
+		t.Logf("RESULT emulator not installed under the SDK root; nothing to check")
+		return
+	}
+	ok, msg := a.Accel(context.Background())
+	t.Logf("RESULT accel usable=%v: %s", ok, msg)
+	c := a.Probe(context.Background())
+	t.Logf("RESULT probe supported=%v android=%v reasons=%v", c.Supported, c.AndroidVers, c.Reasons)
+}

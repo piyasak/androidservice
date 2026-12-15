@@ -65,6 +65,17 @@ jobs:
           go version
           if [[ "$RUNNER_OS" == "macOS" ]]; then sysctl -n machdep.cpu.brand_string hw.memsize; sw_vers; fi
           if [[ "$RUNNER_OS" == "Windows" ]]; then powershell -NoProfile -Command "Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,TotalVisibleMemorySize | Format-List"; fi
+      # Informational: what the Android Emulator on this runner says about hardware acceleration (WHPX/AEHD
+      # on Windows, Hypervisor.framework on macOS, KVM on Linux). Never fails the job.
+      - name: Android Emulator acceleration on this runner (informational)
+        continue-on-error: true
+        run: |
+          {
+            echo "### Android Emulator acceleration: ${{ matrix.name }}"
+            echo '```'
+            AVD_ACCEL_REPORT=1 go test -count=1 -run TestAccelHostReport -v ./adapters/avd/ 2>&1 | grep -E 'sdk root|RESULT' || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Desktop core test (embedded PostgreSQL, mock worker)
         run: go test -count=1 -v ./services/control-plane/localcore/
       - name: Web UI for the desktop app
