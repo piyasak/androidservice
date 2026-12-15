@@ -26,14 +26,15 @@ func validName(n string) error {
 // ---- profiles (F03) ----
 
 type profileReq struct {
-	Name           string `json:"name"`
-	CPUCores       int    `json:"cpu_cores"`
-	RAMMB          int    `json:"ram_mb"`
-	DiskGB         int    `json:"disk_gb"`
-	Width          int    `json:"width"`
-	Height         int    `json:"height"`
-	DPI            int    `json:"dpi"`
-	ABI            string `json:"abi"`
+	Name     string `json:"name"`
+	CPUCores int    `json:"cpu_cores"`
+	RAMMB    int    `json:"ram_mb"`
+	DiskGB   int    `json:"disk_gb"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	DPI      int    `json:"dpi"`
+	ABI      string `json:"abi"`
+	// AndroidVersion is kept for older clients; a device runs the Android version of its image.
 	AndroidVersion string `json:"android_version"`
 	// Preset, if set, names a built-in hardware preset; hardware fields left out (zero) take its values.
 	Preset string `json:"preset"`
@@ -59,9 +60,6 @@ func (p *profileReq) applyPreset() error {
 	fill(&p.Width, hp.Width)
 	fill(&p.Height, hp.Height)
 	fill(&p.DPI, hp.DPI)
-	if p.AndroidVersion == "" {
-		p.AndroidVersion = "15"
-	}
 	return nil
 }
 
@@ -88,9 +86,6 @@ func (p profileReq) validate() error {
 	}
 	if p.ABI != "x86_64" && p.ABI != "arm64-v8a" {
 		errs = append(errs, "abi must be x86_64 or arm64-v8a")
-	}
-	if p.AndroidVersion == "" {
-		errs = append(errs, "android_version required")
 	}
 	if len(errs) > 0 {
 		return unprocessable("invalid_profile", "profile rejected", errs)
