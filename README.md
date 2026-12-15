@@ -87,8 +87,8 @@ DroidFleet Desktop ([ADR 0006](docs/adr/0006-desktop-application.md)) runs the w
 machine. Targets are macOS 13+ on Apple Silicon and Windows 10/11 x64, with 16 GB RAM minimum.
 
 **Status: real Android (Android Emulator, Android 15 Google Play image) runs on Apple Silicon Macs (phase
-2a). The Windows code is written (phase 2b: x86_64 image, WHPX/AEHD check) but has not yet been run on a
-Windows PC; until then treat real Android on Windows as untested.**
+2a). On Windows (phase 2b) real Android has run end to end on a hosted Windows CI runner with WHPX, but not
+yet on a real Windows PC.**
 
 One process holds:
 - the Wails window;
@@ -148,7 +148,7 @@ cd apps\desktop; $env:CGO_ENABLED = "0"; go build -tags desktop,production -trim
 .\apps\desktop\build\droidfleet-desktop.exe
 ```
 
-- **Real Android (untested on a real PC yet):** first launch offers Android setup, which installs into
+- **Real Android (verified on a Windows CI runner, not yet on a real PC):** first launch offers Android setup, which installs into
   `%LOCALAPPDATA%\Android\Sdk` (2.2 GB download). The PC needs virtualization enabled in firmware and
   *Windows Hypervisor Platform* turned on (Windows Features, then restart), or the Android Emulator
   hypervisor driver (AEHD). The setup screen says which is missing.

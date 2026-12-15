@@ -307,26 +307,41 @@ accepted by the owner): emulator 37.3.10, platform-tools 37.0.3, `system-images;
 - **Not yet:** gRPC frames (frames are adb screenshots sent as PNG, about 0.7 MB each), capacity (max stable instances),
   Windows on a real PC (2b, below).
 
-### Phase 2b (Windows): code ready 2026-12-15, not yet run on a Windows PC
-Written and tested from the Mac and CI; **no Android has booted on Windows yet**. That needs the owner's
-Windows PC (virtualization on), because hosted CI runners are not expected to offer WHPX.
-- **Host check:** on Windows the engine runs the emulator's own `-accel-check` (WHPX, or AEHD where Hyper-V
-  is absent) and, when it fails, reports the emulator's message plus the admin steps (turn on *Windows
-  Hypervisor Platform* and restart, or install AEHD; enable virtualization in firmware). The app never
-  changes these itself. The setup screen shows this instead of "ready" when acceleration is missing.
-- **SDK:** the default folder is `%LOCALAPPDATA%\Android\Sdk`, where Android Studio installs it, so an
-  existing SDK is reused. First-launch setup plans, for windows/amd64 against Google's live repository:
-  platform-tools 37.0.3 (8.2 MB), emulator 37.3.10 (457 MB), `system-images;android-35;google_apis_playstore;x86_64`
-  r9 (1.76 GB), one licence (`android-sdk-license`), 2.23 GB in all. The Windows archives contain no
-  symlinks and no unsafe paths (their central directories were read over HTTP range requests).
-- **Catalog:** the desktop app offers only its own CPU's entry (`phone-x86_64` / `android-15-google-play-x86_64`
-  on a PC); a server tenant gets both entries, unapproved.
-- **Templates and clones** work, but without copy-on-write: a clone is a full copy of the AVD (about 6 GB)
-  until ReFS/Dev Drive block cloning is added.
-- **CI:** each desktop runner now reports the emulator's acceleration check in the job summary
-  (informational).
-- **To verify on the owner's PC:** first-launch setup, a cold boot, a snapshot start, live frames, a clone and
-  reset, and the per-device resources, as was done on the Mac.
+### Phase 2b (Windows): real Android runs on a hosted Windows runner (2026-12-15); owner's PC not yet
+The hosted `windows-latest` runner reports `WHPX(10.0.26100) is installed and usable`, so the manual CI job
+*Real Android (Windows x64, manual)* in `.github/workflows/desktop.yml` runs the real path end to end. Run
+49452611620 (Windows Server 2025 VM, no GPU, so `-gpu swiftshader_indirect`):
+- DroidFleet's installer into an empty folder: platform-tools 37.0.3, emulator 37.3.10 and
+  `system-images;android-35;google_apis_playstore;x86_64` r9, 2.12 GB in 32 s (42–44 s in two earlier runs).
+  The runner image's SDK has Google's licences accepted by the image; the test proceeds only for those.
+- Probe: supported, Android 15, x86_64, WHPX usable.
+- Cold boot 1 min 49 s (2 min 18 s and 2 min 56 s in earlier runs); screenshot 1080×2400; UI tree 33 nodes;
+  snapshot start n=3: 2.5 / 2.6 / 3.8 s.
+- Template, clone and reset (plain copy, no copy-on-write on Windows yet): gold cold boot 1 min 45 s, stop
+  3.6 s, template 57.8 s, clone 42.3 s (it loaded `default_boot` in 271 ms, no cold boot), clone start 2.5 s,
+  reset 44.4 s, start after reset 2.4 s. Disk use is not measured on Windows yet (the test reads 0 there).
+- These are a CI VM's numbers with software rendering; a PC with a GPU should boot faster. They are not
+  the owner's PC's numbers.
+
+Found on Windows and fixed (each with a test that fails on the old code):
+- **Stop:** `emulator.exe` is a launcher that returns as soon as it is told to quit while the VM is still
+  saving its snapshot, so Stop reported "running". Stop and Start now wait until adb no longer lists the
+  device and its console port is closed.
+- **Delete:** the emulator's helpers kept `emulator.log` open for a moment after stop and Windows refuses to
+  delete an open file. Removal retries for up to 30 s, and a delete or reset that still cannot remove the
+  files reports it. After the run only the shared `adb` server was left running (normal).
+- **UI tree:** `uiautomator dump` sometimes answers with an error right after boot (also on the Mac, 2 of 6
+  boots). It is retried up to three times; 6 of 6 Mac boots passed after the change.
+
+Other Windows work: the engine runs the emulator's own `-accel-check` and, if acceleration is missing,
+explains the admin steps (turn on *Windows Hypervisor Platform*, or install AEHD; enable virtualization in
+firmware), which the setup screen shows instead of "ready"; the app never changes them itself. The default
+SDK folder is `%LOCALAPPDATA%\Android\Sdk` (Android Studio's). The desktop catalog offers its own CPU's
+entry (`phone-x86_64` / `android-15-google-play-x86_64` on a PC); a server tenant gets both, unapproved.
+Each desktop CI runner reports the acceleration check in its job summary.
+
+Not yet: a run on the owner's Windows PC (setup screen, live frames, per-device resources, capacity),
+copy-on-write clones on Windows (ReFS/Dev Drive block cloning), Windows disk measurement.
 
 ### Phases 3–5
 Not started.
