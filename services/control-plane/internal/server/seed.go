@@ -236,10 +236,19 @@ func (s *Server) ensureAVDCatalog(ctx context.Context, tx pgx.Tx, tid string) er
 	return nil
 }
 
-// ensurePresetProfiles adds, if missing, a profile named after each built-in hardware preset for one ABI.
-// Idempotent; a profile the owner already has under that name is left as it is. No-op for an unknown ABI.
+// ensurePresetProfiles adds, once per tenant, a profile named after each built-in hardware preset for one ABI
+// and makes the mid-range phone the default template if the tenant has none. It records that it ran in the
+// tenant settings, so a template the owner deletes is not brought back at the next start. A profile the
+// owner already has under a preset's name is left as it is. No-op for an unknown ABI.
 func ensurePresetProfiles(ctx context.Context, tx pgx.Tx, tid, abi string) error {
 	if abi == "" {
+		return nil
+	}
+	var done bool
+	if err := tx.QueryRow(ctx, `SELECT coalesce((settings->>'hw_presets_seeded')::boolean, false) FROM tenants WHERE id=$1`, tid).Scan(&done); err != nil {
+		return err
+	}
+	if done {
 		return nil
 	}
 	for _, p := range adapters.HardwarePresets {
@@ -249,5 +258,13 @@ func ensurePresetProfiles(ctx context.Context, tx pgx.Tx, tid, abi string) error
 			return err
 		}
 	}
-	return nil
+	if _, err := tx.Exec(ctx, `UPDATE device_profiles SET is_default=true WHERE tenant_id=$1 AND name=$2
+		AND NOT EXISTS (SELECT 1 FROM device_profiles WHERE tenant_id=$1 AND is_default)`, tid, DefaultPreset); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE tenants SET settings = settings || '{"hw_presets_seeded": true}'::jsonb WHERE id=$1`, tid)
+	return err
 }
+
+// DefaultPreset is the built-in template new devices start from until the owner picks another.
+const DefaultPreset = "phone-mid"

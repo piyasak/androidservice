@@ -211,8 +211,8 @@ func (s *Server) createDevice(c *rc) error {
 	if err := validName(req.Name); err != nil {
 		return err
 	}
-	if !isUUID(req.ProfileID) || !isUUID(req.ImageID) {
-		return badRequest("profile_id and image_id required")
+	if (req.ProfileID != "" && !isUUID(req.ProfileID)) || !isUUID(req.ImageID) {
+		return badRequest("image_id required; profile_id, if given, must be an id")
 	}
 	if err := validLabels(req.Labels); err != nil {
 		return err
@@ -220,6 +220,17 @@ func (s *Server) createDevice(c *rc) error {
 	var out json.RawMessage
 	var devID, opID string
 	err := c.tx(s, func(tx pgx.Tx) error {
+		if req.ProfileID == "" {
+			// No template named: the tenant's default.
+			id, err := defaultProfileID(c, tx)
+			if err != nil {
+				return err
+			}
+			if id == "" {
+				return badRequest("profile_id required: no default hardware template is set")
+			}
+			req.ProfileID = id
+		}
 		spec, engine, approved, err := specFrom(c.ctx, tx, c.tenantID, req.ProfileID, req.ImageID)
 		if err != nil {
 			return err

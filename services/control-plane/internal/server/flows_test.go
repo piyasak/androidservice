@@ -729,3 +729,72 @@ func TestDeviceTakesAndroidVersionFromImage(t *testing.T) {
 		t.Fatalf("requested_spec android_version = %v, want the image's 14", spec["android_version"])
 	}
 }
+
+// Profiles are editable hardware templates with one default per tenant.
+func TestHardwareTemplates(t *testing.T) {
+	e := newEnv(t)
+	e.startWorker(admin, "w-tpl", nil)
+	_, img := e.catalog(admin)
+	// The demo tenant has no default yet: a device must name its template.
+	e.req(400, admin, "POST", "/api/v1/devices", map[string]any{"name": "no-tpl", "image_id": img})
+
+	mid, _ := adapters.PresetByID(DefaultPreset)
+	a := e.req(201, admin, "POST", "/api/v1/profiles", map[string]any{"name": DefaultPreset, "preset": DefaultPreset, "abi": "x86_64"})
+	b := e.req(201, admin, "POST", "/api/v1/profiles", map[string]any{"name": "my-tablet", "abi": "x86_64",
+		"cpu_cores": 2, "ram_mb": 3072, "disk_gb": 8, "width": 1200, "height": 1920, "dpi": 240})
+	aID, bID := a["id"].(string), b["id"].(string)
+
+	// A device copies the template's hardware: editing the template later leaves it alone.
+	d := e.req(202, admin, "POST", "/api/v1/devices", map[string]any{"name": "tpl-1", "profile_id": aID, "image_id": img})
+	devID := d["device"].(map[string]any)["id"].(string)
+	got := e.req(200, admin, "PATCH", "/api/v1/profiles/"+aID, map[string]any{"ram_mb": 6144, "dpi": 440})
+	if got["ram_mb"] != float64(6144) || got["dpi"] != float64(440) || got["cpu_cores"] != float64(mid.CPUCores) || got["device_count"] != float64(1) {
+		t.Fatalf("patch: %v", got)
+	}
+	spec := e.req(200, admin, "GET", "/api/v1/devices/"+devID, nil)["requested_spec"].(map[string]any)
+	if spec["ram_mb"] != float64(mid.RAMMB) {
+		t.Fatalf("existing device changed with its template: %v", spec)
+	}
+	e.req(422, admin, "PATCH", "/api/v1/profiles/"+aID, map[string]any{"cpu_cores": 0})
+	e.req(409, admin, "PATCH", "/api/v1/profiles/"+aID, map[string]any{"name": "my-tablet"})
+	e.req(403, viewer, "PATCH", "/api/v1/profiles/"+aID, map[string]any{"ram_mb": 2048})
+	e.req(404, acmeOwner, "PATCH", "/api/v1/profiles/"+aID, map[string]any{"ram_mb": 2048})
+	e.req(404, acmeOwner, "POST", "/api/v1/profiles/"+aID+"/default", nil)
+
+	// Reset puts a preset-made template back; a custom one has nothing to go back to.
+	got = e.req(200, admin, "POST", "/api/v1/profiles/"+aID+"/reset", nil)
+	if got["ram_mb"] != float64(mid.RAMMB) || got["dpi"] != float64(mid.DPI) || got["name"] != DefaultPreset {
+		t.Fatalf("reset: %v", got)
+	}
+	e.req(422, admin, "POST", "/api/v1/profiles/"+bID+"/reset", nil)
+
+	// One default at a time; a device without a template uses it.
+	if got := e.req(200, admin, "POST", "/api/v1/profiles/"+aID+"/default", nil); got["is_default"] != true {
+		t.Fatalf("default a: %v", got)
+	}
+	e.req(200, admin, "POST", "/api/v1/profiles/"+bID+"/default", nil)
+	defaults := 0
+	for _, it := range e.req(200, admin, "GET", "/api/v1/profiles", nil)["items"].([]any) {
+		if it.(map[string]any)["is_default"] == true {
+			defaults++
+		}
+	}
+	if defaults != 1 {
+		t.Fatalf("%d default templates, want 1", defaults)
+	}
+	d2 := e.req(202, admin, "POST", "/api/v1/devices", map[string]any{"name": "tpl-2", "image_id": img})
+	if p := d2["device"].(map[string]any)["profile_id"]; p != bID {
+		t.Fatalf("device without a template used %v, want the default %s", p, bID)
+	}
+
+	// Deleting a default hands it back to the built-in mid-range phone (b is in use, so use a fresh one).
+	c := e.req(201, admin, "POST", "/api/v1/profiles", map[string]any{"name": "spare", "preset": "phone-entry", "abi": "x86_64"})
+	e.req(200, admin, "POST", "/api/v1/profiles/"+c["id"].(string)+"/default", nil)
+	e.req(204, admin, "DELETE", "/api/v1/profiles/"+c["id"].(string), nil)
+	for _, it := range e.req(200, admin, "GET", "/api/v1/profiles", nil)["items"].([]any) {
+		m := it.(map[string]any)
+		if (m["is_default"] == true) != (m["id"] == aID) {
+			t.Fatalf("after deleting the default: %v", m)
+		}
+	}
+}

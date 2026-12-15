@@ -204,6 +204,13 @@ func TestDesktopCoreEndToEnd(t *testing.T) {
 		}
 	}
 	profile := h.findID("/api/v1/profiles", "name", "phone-mid")
+	// The mid-range phone is the default template, and the owner can delete a built-in one.
+	for _, p := range items(h.req(200, "GET", "/api/v1/profiles", nil)) {
+		if (p["is_default"] == true) != (p["id"] == profile) {
+			t.Fatalf("default template: %v", p)
+		}
+	}
+	h.req(204, "DELETE", "/api/v1/profiles/"+h.findID("/api/v1/profiles", "name", "tablet-10"), nil)
 	image := h.findID("/api/v1/images", "name", "mock-android-14-"+map[string]string{"x86_64": "x86_64", "arm64-v8a": "arm64"}[hostABI])
 	// Phase 2: besides mock images, only the built-in avd entry (real Android, downloaded by the owner).
 	for _, im := range items(h.req(200, "GET", "/api/v1/images", nil)) {
@@ -211,7 +218,11 @@ func TestDesktopCoreEndToEnd(t *testing.T) {
 			t.Fatalf("unexpected non-mock image in the desktop catalog: %v", im)
 		}
 	}
-	dev := h.req(202, "POST", "/api/v1/devices", map[string]any{"name": "desk-1", "profile_id": profile, "image_id": image, "start": true})
+	// No template named: the default one.
+	dev := h.req(202, "POST", "/api/v1/devices", map[string]any{"name": "desk-1", "image_id": image, "start": true})
+	if p := dev["device"].(map[string]any)["profile_id"]; p != profile {
+		t.Fatalf("device template = %v, want the default %s", p, profile)
+	}
 	devID := dev["device"].(map[string]any)["id"].(string)
 	if eng := dev["device"].(map[string]any)["engine"]; eng != "mock" {
 		t.Fatalf("device engine = %v, want mock", eng)
@@ -305,6 +316,11 @@ func TestDesktopCoreEndToEnd(t *testing.T) {
 		t.Fatalf("owner changed across restart: %v vs %v", h2.c.Owner(), owner)
 	}
 	h2.req(200, "GET", "/api/v1/devices/"+devID, nil)
+	for _, p := range items(h2.req(200, "GET", "/api/v1/profiles", nil)) {
+		if p["name"] == "tablet-10" {
+			t.Fatal("a deleted built-in template came back after restart")
+		}
+	}
 	h2.workerOnline()
 	if n := len(items(h2.req(200, "GET", "/api/v1/workers", nil))); n != 1 {
 		t.Fatalf("expected the stored worker credential to be reused, got %d workers", n)

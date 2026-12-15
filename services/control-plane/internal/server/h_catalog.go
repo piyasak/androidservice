@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"io"
 	"net/url"
 	"regexp"
@@ -149,12 +150,18 @@ func (s *Server) deleteProfile(c *rc) error {
 		if inUse {
 			return conflict("in_use", "profile is referenced by devices")
 		}
-		tag, err := tx.Exec(c.ctx, `DELETE FROM device_profiles WHERE id=$1 AND tenant_id=$2`, id, c.tenantID)
-		if err != nil {
+		var wasDefault bool
+		err := tx.QueryRow(c.ctx, `DELETE FROM device_profiles WHERE id=$1 AND tenant_id=$2 RETURNING is_default`, id, c.tenantID).Scan(&wasDefault)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		} else if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return errNotFound
+		if wasDefault {
+			// The built-in mid-range phone takes over as default, if the tenant still has it.
+			if _, err := tx.Exec(c.ctx, `UPDATE device_profiles SET is_default=true WHERE tenant_id=$1 AND name=$2`, c.tenantID, DefaultPreset); err != nil {
+				return err
+			}
 		}
 		_ = c.audit(s, tx, "profile.delete", "profile", id, nil)
 		c.w.WriteHeader(204)
