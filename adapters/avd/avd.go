@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -71,8 +72,13 @@ type Adapter struct {
 	o         Options
 	ownRunner bool         // the runner was built from SDKRoot here, so Refresh may rebuild it
 	rmu       sync.RWMutex // guards o.Runner
-	mu        sync.Mutex
-	proc      map[string]*execx.Process // running emulators started by this adapter
+
+	accelMu  sync.Mutex
+	accelAt  time.Time
+	accelOK  bool
+	accelMsg string
+	mu       sync.Mutex
+	proc     map[string]*execx.Process // running emulators started by this adapter
 }
 
 var (
@@ -91,8 +97,15 @@ func DefaultSDKRoot() string {
 		}
 	}
 	home, _ := os.UserHomeDir()
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		return filepath.Join(home, "Library", "Android", "sdk")
+	case "windows":
+		// Where Android Studio puts it, so an existing SDK is found.
+		if la := os.Getenv("LOCALAPPDATA"); la != "" {
+			return filepath.Join(la, "Android", "Sdk")
+		}
+		return filepath.Join(home, "AppData", "Local", "Android", "Sdk")
 	}
 	return filepath.Join(home, "Android", "Sdk")
 }
@@ -173,6 +186,9 @@ func (a *Adapter) Refresh() {
 	a.rmu.Lock()
 	a.o.Runner = r
 	a.rmu.Unlock()
+	a.accelMu.Lock()
+	a.accelAt = time.Time{} // a new emulator: check acceleration again
+	a.accelMu.Unlock()
 }
 
 // existing returns p if it is a file, so a missing SDK binary falls back to PATH lookup.
@@ -228,7 +244,7 @@ func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 			reasons = append(reasons, "/dev/kvm not present (emulator acceleration unavailable)")
 		}
 	case "windows":
-		// WHPX/AEHD detection is phase 2b; the emulator reports a missing hypervisor at start.
+		// Checked below once the emulator is installed: it reports WHPX or AEHD itself.
 	default:
 		reasons = append(reasons, "unsupported host OS "+a.o.GOOS)
 	}
@@ -238,6 +254,11 @@ func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 	for _, b := range []string{"emulator", "adb"} {
 		if !a.runner().Has(b) {
 			reasons = append(reasons, b+" not found (install the Android SDK packages emulator and platform-tools)")
+		}
+	}
+	if a.o.GOOS == "windows" && a.runner().Has("emulator") {
+		if ok, msg := a.Accel(ctx); !ok {
+			reasons = append(reasons, "hardware acceleration unavailable: "+msg+". "+WindowsAccelHelp)
 		}
 	}
 	vers := map[string]bool{}
@@ -262,6 +283,59 @@ func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 	}
 	c.Reasons = reasons
 	return c
+}
+
+// WindowsAccelHelp is what a Windows owner does when the emulator has no hypervisor. These are admin steps;
+// the app never changes them itself.
+const WindowsAccelHelp = "Turn on \"Windows Hypervisor Platform\" in Windows Features (Control Panel > Programs > " +
+	"Turn Windows features on or off) and restart; if the PC has no Hyper-V, install the Android Emulator " +
+	"hypervisor driver (AEHD) instead. Virtualization must also be enabled in the PC's firmware (BIOS/UEFI)"
+
+// Accel runs `emulator -accel-check` and reports whether hardware acceleration is usable, with the
+// emulator's own message. Results are kept for a minute: the check takes about a second.
+func (a *Adapter) Accel(ctx context.Context) (bool, string) {
+	a.accelMu.Lock()
+	defer a.accelMu.Unlock()
+	if !a.accelAt.IsZero() && time.Since(a.accelAt) < time.Minute {
+		return a.accelOK, a.accelMsg
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	res, err := a.runner().Run(cctx, "emulator", "-accel-check")
+	ok, msg := parseAccel(string(res.Stdout) + string(res.Stderr))
+	if msg == "" && err != nil {
+		msg = err.Error()
+	}
+	if err != nil && res.ExitCode == 0 {
+		ok = false // could not run the check at all
+	}
+	a.accelAt, a.accelOK, a.accelMsg = time.Now(), ok, msg
+	return ok, msg
+}
+
+// parseAccel reads the emulator's "accel:\n<code>\n<message>\naccel" block. Code 0 means usable.
+func parseAccel(out string) (bool, string) {
+	lines := strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
+	for i, l := range lines {
+		if strings.TrimSpace(l) != "accel:" || i+1 >= len(lines) {
+			continue
+		}
+		code, err := strconv.Atoi(strings.TrimSpace(lines[i+1]))
+		if err != nil {
+			break
+		}
+		var msg []string
+		for _, m := range lines[i+2:] {
+			if strings.TrimSpace(m) == "accel" {
+				break
+			}
+			if t := strings.TrimSpace(m); t != "" {
+				msg = append(msg, t)
+			}
+		}
+		return code == 0, strings.Join(msg, " ")
+	}
+	return false, strings.TrimSpace(out)
 }
 
 func contains(l []string, s string) bool {
@@ -395,7 +469,7 @@ func (a *Adapter) Create(ctx context.Context, id string, spec adapters.Spec) (ad
 	}
 	if err := a.writeAVD(id, img, spec); err != nil {
 		_ = os.RemoveAll(a.devDir(id))
-		a.removeAVD(id)
+		_ = a.removeAVD(id)
 		return adapters.Observed{}, adapters.Errf(adapters.CodeInternal, "create", "avd files: %v", err)
 	}
 	m := meta{ID: id, Port: port, Spec: spec, Image: img}
@@ -508,15 +582,62 @@ func writeINI(path string, kv map[string]string) error {
 	return os.Rename(tmp, path)
 }
 
-func (a *Adapter) removeAVD(id string) {
-	_ = os.RemoveAll(filepath.Join(a.avdHome(), avdName(id)+".avd"))
-	_ = os.Remove(filepath.Join(a.avdHome(), avdName(id)+".ini"))
+func (a *Adapter) removeAVD(id string) error {
+	if err := removeAll(filepath.Join(a.avdHome(), avdName(id)+".avd")); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(a.avdHome(), avdName(id)+".ini")); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// removeAll removes path, retrying for up to 30 seconds. Windows refuses to delete a file another process
+// still has open, and an emulator's helper processes can keep its files open for a moment after it stopped
+// (seen on a hosted Windows runner); elsewhere the first attempt succeeds.
+func removeAll(path string) error {
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		err := os.RemoveAll(path)
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 // online reports whether adb sees the device as attached.
 func (a *Adapter) online(ctx context.Context, port int) bool {
 	devs, err := adbx.Devices(ctx, a.runner())
 	return err == nil && devs[serial(port)] == "device"
+}
+
+// waitGone waits until the emulator on port has really exited: adb no longer lists it, in any state, and its
+// console port is closed. On Windows emulator.exe is a launcher that returns as soon as it is told to quit,
+// while the VM process goes on saving its quick-boot snapshot, so the launcher exiting is not enough.
+func (a *Adapter) waitGone(ctx context.Context, port int, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for {
+		devs, err := adbx.Devices(ctx, a.runner())
+		_, listed := devs[serial(port)]
+		if err == nil && !listed && !consoleOpen(port) {
+			return true
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return false
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// consoleOpen reports whether something listens on the emulator console port (loopback only).
+func consoleOpen(port int) bool {
+	c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 300*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
 }
 
 func (a *Adapter) running(id string) *execx.Process {
@@ -582,6 +703,8 @@ func (a *Adapter) Start(ctx context.Context, id string) (adapters.Observed, erro
 	}
 	m, _ := a.readMeta(id)
 	if a.running(id) == nil {
+		// The device's previous VM may still be exiting (Windows: after its launcher returned).
+		a.waitGone(ctx, m.Port, 90*time.Second)
 		args := []string{"-avd", avdName(id), "-port", strconv.Itoa(m.Port), "-no-window", "-no-audio", "-no-boot-anim",
 			"-gpu", a.o.GPU, "-no-metrics"}
 		p, err := a.runner().Start("emulator", filepath.Join(a.devDir(id), "emulator.log"), args...)
@@ -647,12 +770,8 @@ func (a *Adapter) Stop(ctx context.Context, id string) (adapters.Observed, error
 			_ = p.Kill()
 			return adapters.Observed{}, adapters.Errf(adapters.CodeTimeout, "stop", "deadline exceeded; emulator killed")
 		}
-	} else {
-		deadline := time.Now().Add(60 * time.Second)
-		for a.online(ctx, m.Port) && time.Now().Before(deadline) {
-			time.Sleep(time.Second)
-		}
 	}
+	a.waitGone(ctx, m.Port, 90*time.Second)
 	return a.Inspect(ctx, id)
 }
 
@@ -667,8 +786,10 @@ func (a *Adapter) Delete(ctx context.Context, id string) error {
 	if _, err := a.Stop(ctx, id); err != nil {
 		return err
 	}
-	a.removeAVD(id)
-	if err := os.RemoveAll(a.devDir(id)); err != nil {
+	if err := a.removeAVD(id); err != nil {
+		return adapters.Errf(adapters.CodeInternal, "delete", "%v", err)
+	}
+	if err := removeAll(a.devDir(id)); err != nil {
 		return adapters.Errf(adapters.CodeInternal, "delete", "%v", err)
 	}
 	return nil
@@ -839,7 +960,9 @@ func (a *Adapter) Restore(ctx context.Context, id, snapID string) (adapters.Obse
 				return adapters.Observed{}, err
 			}
 		}
-		a.removeAVD(id)
+		if err := a.removeAVD(id); err != nil {
+			return adapters.Observed{}, adapters.Errf(adapters.CodeInternal, "restore", "remove old files: %v", err)
+		}
 	default: // clone into a new device
 		a.mu.Lock()
 		port, perr := a.allocPort()
@@ -856,7 +979,7 @@ func (a *Adapter) Restore(ctx context.Context, id, snapID string) (adapters.Obse
 	m.Accounts, m.AccountsChecked = 0, false
 	dir := filepath.Join(a.avdHome(), avdName(id)+".avd")
 	if err := copyTree(filepath.Join(a.templateDir(snapID), "avd"), dir); err != nil {
-		a.removeAVD(id)
+		_ = a.removeAVD(id)
 		return adapters.Observed{}, adapters.Errf(adapters.CodeInternal, "restore", "copy: %v", err)
 	}
 	// Point the copy at its own name. Only the name lines of config.ini change: rewriting the hardware
@@ -907,7 +1030,7 @@ func (a *Adapter) DeleteTemplate(snapID string) error {
 	if err := adapters.ValidID("delete_template", snapID); err != nil {
 		return err
 	}
-	return os.RemoveAll(a.templateDir(snapID))
+	return removeAll(a.templateDir(snapID))
 }
 
 // StopAll stops every emulator this adapter started (for example when the desktop app quits).

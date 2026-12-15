@@ -298,8 +298,8 @@ func TestMissingAndRecord(t *testing.T) {
 	}
 }
 
-// TestLocalManifestLayout: the emulator reads package.xml line by line, so <abis> must sit on its own line
-// (with it on the <abi> line the guest's UI tree dump failed on a real emulator).
+// TestLocalManifestLayout: package.xml is laid out as sdkmanager writes it (<abis> on its own line, licence
+// text with real line breaks), without the repository's download details.
 func TestLocalManifestLayout(t *testing.T) {
 	inner := "\n    <type-details xsi:type=\"sys-img:sysImgDetailsType\">\n      <abi>arm64-v8a</abi>\n    </type-details>\n" +
 		"    <channelRef ref=\"channel-0\"/>\n    <archives><archive><complete><url>x.zip</url></complete></archive></archives>\n"

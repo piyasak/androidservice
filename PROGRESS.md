@@ -87,6 +87,13 @@ folder: 2.12 GB in 1 min 41 s; an emulator from it booted with a working UI tree
 restart); the setup screen clicked through with Playwright; desktop self-test 9/9 with and without an SDK.
 Full `make test` passes (18 packages); `make web-test` 33/33. Details: [ADR 0006 §10](docs/adr/0006-desktop-application.md).
 
+Windows (ADR 0006 phase 2b, 2026-12-15): real Android 15 (x86_64, Google Play) runs on a hosted Windows
+runner, which offers WHPX. Manual CI job run 49452611620 passed: DroidFleet's installer 2.12 GB in 32 s, cold
+boot 1 min 49 s (no GPU, software rendering), UI tree 33 nodes, snapshot starts 2.5–3.8 s (n=3), template,
+clone (42.3 s, plain copy) and reset (44.4 s) with clone starts of 2.4–2.5 s. Three Windows bugs found there and
+fixed with tests (stop waited for the launcher instead of the VM; deleting while Windows still held a file; a
+flaky UI dump right after boot, also seen on the Mac). Not yet run on the owner's Windows PC.
+
 ## Desktop app, ADR 0006 phase 1 (2026-12-10)
 Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
 results say nothing about Android Emulator performance.

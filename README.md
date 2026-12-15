@@ -86,8 +86,9 @@ refuses to read files outside the project.
 DroidFleet Desktop ([ADR 0006](docs/adr/0006-desktop-application.md)) runs the whole product on one
 machine. Targets are macOS 13+ on Apple Silicon and Windows 10/11 x64, with 16 GB RAM minimum.
 
-**Status: real Android (Android Emulator, Android 15 Google Play image) on Apple Silicon Macs (phase 2a);
-Windows still runs simulated (MOCK) devices only.**
+**Status: real Android (Android Emulator, Android 15 Google Play image) runs on Apple Silicon Macs (phase
+2a). On Windows (phase 2b) real Android has run end to end on a hosted Windows CI runner with WHPX, but not
+yet on a real Windows PC.**
 
 One process holds:
 - the Wails window;
@@ -147,6 +148,10 @@ cd apps\desktop; $env:CGO_ENABLED = "0"; go build -tags desktop,production -trim
 .\apps\desktop\build\droidfleet-desktop.exe
 ```
 
+- **Real Android (verified on a Windows CI runner, not yet on a real PC):** first launch offers Android setup, which installs into
+  `%LOCALAPPDATA%\Android\Sdk` (2.2 GB download). The PC needs virtualization enabled in firmware and
+  *Windows Hypervisor Platform* turned on (Windows Features, then restart), or the Android Emulator
+  hypervisor driver (AEHD). The setup screen says which is missing.
 - **Logs** are in `%AppData%\DroidFleet\logs\desktop.log`.
 - **Closing the window** stops the app's PostgreSQL. A kill-on-close Job Object also stops it if the app
   crashes or is ended in Task Manager.

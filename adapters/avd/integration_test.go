@@ -26,7 +26,7 @@ func TestAVDIntegrationRealEmulator(t *testing.T) {
 	if runs <= 0 {
 		runs = 3
 	}
-	a := New(Options{DataDir: t.TempDir()})
+	a := New(Options{DataDir: t.TempDir(), GPU: os.Getenv("AVD_GPU")}) // AVD_GPU=swiftshader_indirect on GPU-less CI
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	c := a.Probe(ctx)
@@ -37,7 +37,11 @@ func TestAVDIntegrationRealEmulator(t *testing.T) {
 	sp := adapters.Spec{CPUCores: 4, RAMMB: 4096, DiskGB: 8, Width: 1080, Height: 2400, DPI: 420, ABI: c.ABIs[0],
 		AndroidVersion: c.AndroidVers[len(c.AndroidVers)-1]}
 	const id = "itest"
-	defer func() { _ = a.Delete(context.Background(), id) }()
+	defer func() {
+		if err := a.Delete(context.Background(), id); err != nil {
+			t.Errorf("delete: %v", err)
+		}
+	}()
 	if _, err := a.Create(ctx, id, sp); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +97,7 @@ func TestAVDIntegrationTemplate(t *testing.T) {
 	if os.Getenv("AVD_INTEGRATION") != "1" {
 		t.Skip("set AVD_INTEGRATION=1 to boot a real emulator")
 	}
-	a := New(Options{DataDir: t.TempDir()})
+	a := New(Options{DataDir: t.TempDir(), GPU: os.Getenv("AVD_GPU")}) // AVD_GPU=swiftshader_indirect on GPU-less CI
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	c := a.Probe(ctx)
@@ -145,4 +149,22 @@ func TestAVDIntegrationTemplate(t *testing.T) {
 	step("clone start after reset", func() error { _, err := a.Start(ctx, "c0000000-0000-0000-0000-000000000002"); return err })
 	step("clone stop", func() error { _, err := a.Stop(ctx, "c0000000-0000-0000-0000-000000000002"); return err })
 	t.Logf("disk used: template %d MB, clone after its first boot %d MB (free-space deltas)", free0-free1, free1-free2)
+}
+
+// TestAccelHostReport reports what the emulator on this host says about hardware acceleration, and the
+// engine's probe. Informational, never fails. Opt-in: AVD_ACCEL_REPORT=1 (CI runs it on each desktop runner).
+func TestAccelHostReport(t *testing.T) {
+	if os.Getenv("AVD_ACCEL_REPORT") != "1" {
+		t.Skip("set AVD_ACCEL_REPORT=1")
+	}
+	a := New(Options{DataDir: t.TempDir(), GPU: os.Getenv("AVD_GPU")}) // AVD_GPU=swiftshader_indirect on GPU-less CI
+	t.Logf("sdk root: %s", a.SDKRoot())
+	if !a.runner().Has("emulator") {
+		t.Logf("RESULT emulator not installed under the SDK root; nothing to check")
+		return
+	}
+	ok, msg := a.Accel(context.Background())
+	t.Logf("RESULT accel usable=%v: %s", ok, msg)
+	c := a.Probe(context.Background())
+	t.Logf("RESULT probe supported=%v android=%v reasons=%v", c.Supported, c.AndroidVers, c.Reasons)
 }

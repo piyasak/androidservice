@@ -23,10 +23,16 @@ import (
 
 const fakeEmulator = `#!/bin/sh
 echo "emulator $*" >> "$LOG"
+if [ "$1" = "-accel-check" ]; then
+  code=$(cat "$STATE/accel-code" 2>/dev/null || echo 0)
+  printf 'accel:\n%s\n%s\naccel\n' "$code" "$(cat "$STATE/accel-msg" 2>/dev/null || echo 'WHPX(10.0.26100) is installed and usable.')"
+  exit "$code"
+fi
 port=""
 while [ $# -gt 0 ]; do [ "$1" = "-port" ] && port=$2; shift; done
 touch "$STATE/online-$port"
-while [ -f "$STATE/online-$port" ]; do sleep 0.1; done
+while [ -f "$STATE/online-$port" ] && [ ! -f "$STATE/killed-$port" ]; do sleep 0.1; done
+rm -f "$STATE/killed-$port"
 `
 
 const fakeADB = `#!/bin/sh
@@ -38,7 +44,14 @@ if [ "$1" = devices ]; then
 fi
 port=${2#emulator-}; shift 2
 case "$*" in
-  "emu kill") rm -f "$STATE/online-$port"; echo OK ;;
+  "emu kill")
+    if [ -f "$STATE/slowkill" ]; then
+      # Windows: the launcher returns at once; the VM stays listed while it saves its snapshot.
+      touch "$STATE/killed-$port"; (sleep 1.5; rm -f "$STATE/online-$port") >/dev/null 2>&1 &
+    else
+      rm -f "$STATE/online-$port"
+    fi
+    echo OK ;;
   "shell dumpsys account") echo "User UserInfo{0:Owner:c13} running:"; echo "  Accounts: $(cat "$STATE/accounts" 2>/dev/null || echo 0)" ;;
   "shell pm list packages -3") echo "package:com.example.shop" ;;
   "shell pm clear "*) echo Success ;;
@@ -396,4 +409,86 @@ func TestProbeSeesToolsInstalledLater(t *testing.T) {
 	if c := a.Probe(context.Background()); !c.Supported || len(c.AndroidVers) != 1 || c.AndroidVers[0] != "15" {
 		t.Fatalf("after install: %+v", c)
 	}
+}
+
+func TestParseAccel(t *testing.T) {
+	cases := []struct {
+		out  string
+		ok   bool
+		want string
+	}{
+		{"accel:\n0\nHypervisor.Framework OS X Version 26.5\naccel\n", true, "Hypervisor.Framework OS X Version 26.5"},
+		{"accel:\r\n0\r\nWHPX(10.0.26100) is installed and usable.\r\naccel\r\n", true, "WHPX(10.0.26100) is installed and usable."},
+		{"accel:\n7\nWHPX is not installed or enabled.\naccel\n", false, "WHPX is not installed or enabled."},
+		{"garbage", false, "garbage"},
+	}
+	for _, c := range cases {
+		ok, msg := parseAccel(c.out)
+		if ok != c.ok || msg != c.want {
+			t.Errorf("%q: got %v %q", c.out, ok, msg)
+		}
+	}
+}
+
+// TestProbeWindowsAcceleration: on Windows the emulator's own check decides, and the owner is told what to do.
+func TestProbeWindowsAcceleration(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fakes")
+	}
+	img := "system-images;android-35;google_apis_playstore;x86_64"
+	e := setup(t, img)
+	e.a.o.GOOS, e.a.o.GOARCH = "windows", "amd64"
+	if c := e.a.Probe(context.Background()); !c.Supported || len(c.AndroidVers) != 1 {
+		t.Fatalf("usable WHPX: %+v", c)
+	}
+	e = setup(t, img)
+	e.a.o.GOOS, e.a.o.GOARCH = "windows", "amd64"
+	_ = os.WriteFile(filepath.Join(e.state, "accel-code"), []byte("7"), 0o644)
+	_ = os.WriteFile(filepath.Join(e.state, "accel-msg"), []byte("WHPX is not installed or enabled."), 0o644)
+	c := e.a.Probe(context.Background())
+	r := strings.Join(c.Reasons, ";")
+	if c.Supported || !strings.Contains(r, "WHPX is not installed") || !strings.Contains(r, "Windows Hypervisor Platform") {
+		t.Fatalf("missing WHPX must be explained: %+v", c)
+	}
+	// The result is cached, and a refresh (new emulator) checks again.
+	_ = os.Remove(filepath.Join(e.state, "accel-code"))
+	if c := e.a.Probe(context.Background()); c.Supported {
+		t.Fatal("cached result expected")
+	}
+	e.a.accelMu.Lock()
+	e.a.accelAt = time.Time{}
+	e.a.accelMu.Unlock()
+	if c := e.a.Probe(context.Background()); !c.Supported {
+		t.Fatalf("after re-check: %+v", c)
+	}
+}
+
+// TestStopWaitsForTheVMNotTheLauncher: on Windows emulator.exe returns as soon as it is told to quit while
+// the VM is still saving its snapshot (seen on a hosted Windows runner). Stop must report stopped only once
+// the VM is gone, and a start right after must not collide with it.
+func TestStopWaitsForTheVMNotTheLauncher(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fakes")
+	}
+	e := setup(t, playImg)
+	ctx := context.Background()
+	if _, err := e.a.Create(ctx, "d1", spec); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := e.a.Start(ctx, "d1"); err != nil || o.State != adapters.StateRunning {
+		t.Fatal(o, err)
+	}
+	_ = os.WriteFile(filepath.Join(e.state, "slowkill"), nil, 0o644)
+	t0 := time.Now()
+	o, err := e.a.Stop(ctx, "d1")
+	if err != nil || o.State != adapters.StateStopped {
+		t.Fatalf("stop: %+v %v", o, err)
+	}
+	if d := time.Since(t0); d < time.Second {
+		t.Fatalf("stop returned after %s, before the VM left", d)
+	}
+	if o, err := e.a.Start(ctx, "d1"); err != nil || o.State != adapters.StateRunning {
+		t.Fatal("restart", o, err)
+	}
+	_, _ = e.a.Stop(ctx, "d1")
 }

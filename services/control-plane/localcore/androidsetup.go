@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/piyasak/androidservice/adapters/avd"
 	"github.com/piyasak/androidservice/adapters/avd/sdksetup"
 )
 
@@ -26,6 +27,9 @@ type androidSetup struct {
 	opts    sdksetup.Options
 	accFile string
 	onDone  func()
+	// accel reports whether the installed emulator can use hardware acceleration (nil: not checked).
+	accel     func(context.Context) (bool, string)
+	accelHelp string
 
 	mu       sync.Mutex
 	plan     *sdksetup.Plan
@@ -52,6 +56,14 @@ type setupStatus struct {
 	Bytes    int64              `json:"bytes"`
 	Progress *sdksetup.Progress `json:"progress,omitempty"`
 	Error    string             `json:"error,omitempty"`
+	// Accel is the emulator's hardware acceleration check, once installed: Android cannot run without it.
+	Accel *accelStatus `json:"accel,omitempty"`
+}
+
+type accelStatus struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
+	Help    string `json:"help,omitempty"`
 }
 
 func (s *androidSetup) status(ctx context.Context) setupStatus {
@@ -70,6 +82,13 @@ func (s *androidSetup) status(ctx context.Context) setupStatus {
 	}
 	if len(st.Missing) == 0 {
 		st.State = "installed"
+		if s.accel != nil {
+			ok, msg := s.accel(ctx)
+			st.Accel = &accelStatus{OK: ok, Message: msg}
+			if !ok {
+				st.Accel.Help = s.accelHelp
+			}
+		}
 		return st
 	}
 	if sdksetup.ABI(s.opts.GOARCH) == "" {
@@ -267,6 +286,9 @@ func (c *Core) newSetup() *androidSetup {
 	return &androidSetup{
 		opts:    sdksetup.Options{SDKRoot: c.avd.SDKRoot(), BaseURL: c.opts.AndroidRepoURL, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH},
 		accFile: filepath.Join(c.opts.DataDir, "android-sdk-licences.json"),
+		accel:   c.avd.Accel,
+		accelHelp: map[string]string{"windows": avd.WindowsAccelHelp,
+			"darwin": "DroidFleet needs an Apple Silicon Mac (Hypervisor.framework)."}[runtime.GOOS],
 		onDone: func() {
 			c.avd.Refresh()
 			c.agentMu.Lock()

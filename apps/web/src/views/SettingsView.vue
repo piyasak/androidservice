@@ -103,7 +103,14 @@ const remove = useAction(async (u: Member) => {
     <Card v-if="s.localMode" title="Real Android" data-testid="android-card">
       <template #actions><RouterLink to="/setup/android" class="text-sm text-brand hover:underline">Open Android setup</RouterLink></template>
       <p class="text-sm">
-        Status: <span class="font-medium">{{ android.data.value ? androidLabel[android.data.value.state] : '…' }}</span>
+        Status:
+        <span class="font-medium">{{
+          android.data.value
+            ? android.data.value.state === 'installed' && android.data.value.accel && !android.data.value.accel.ok
+              ? 'Installed, but hardware virtualization is off'
+              : androidLabel[android.data.value.state]
+            : '…'
+        }}</span>
       </p>
       <p v-if="android.data.value" class="mt-1 text-xs text-muted">Android SDK: <code>{{ android.data.value.sdk_root }}</code></p>
     </Card>

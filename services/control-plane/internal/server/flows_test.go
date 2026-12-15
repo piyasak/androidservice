@@ -659,3 +659,23 @@ func TestSnapshotCloneCleanTemplateAndDrain(t *testing.T) {
 	e.req(200, admin, "POST", "/api/v1/workers/"+wid+"/drain", map[string]any{"draining": false})
 	e.createDevice(admin, "after-undrain", false, nil)
 }
+
+// TestServerCatalogOffersBothAVDImagesUnapproved: a server tenant gets the arm64 (Mac) and x86_64 (Windows,
+// Linux/KVM) real-Android entries, not approved until the tenant's owner approves them.
+func TestServerCatalogOffersBothAVDImagesUnapproved(t *testing.T) {
+	e := newEnv(t)
+	_, out := e.call(admin, "GET", "/api/v1/images", nil)
+	got := map[string]map[string]any{}
+	for _, it := range out["items"].([]any) {
+		m := it.(map[string]any)
+		if m["engine"] == "avd" {
+			got[m["name"].(string)] = m
+		}
+	}
+	for name, ref := range map[string]string{"android-15-google-play-arm64": AVDImageSourceRef, "android-15-google-play-x86_64": AVDImageSourceRefX86} {
+		m := got[name]
+		if m == nil || m["source_ref"] != ref || m["approved"] != false {
+			t.Fatalf("%s: %v (all avd images: %v)", name, m, got)
+		}
+	}
+}

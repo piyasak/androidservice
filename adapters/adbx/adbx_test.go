@@ -2,7 +2,12 @@ package adbx
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/piyasak/androidservice/adapters/execx"
 )
@@ -36,5 +41,30 @@ func TestParseHierarchy(t *testing.T) {
 	f := n.Flatten()
 	if len(f) != 3 || f[1].Text != "Pay now" || f[1].Bounds != [4]int{0, 10, 100, 60} || !f[2].Password {
 		t.Fatalf("%+v", f)
+	}
+}
+
+// TestUITreeRetriesWithoutHierarchy: uiautomator sometimes answers with an error right after boot.
+func TestUITreeRetriesWithoutHierarchy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake")
+	}
+	dir := t.TempDir()
+	count := filepath.Join(dir, "count")
+	script := "#!/bin/sh\nn=$(cat " + count + " 2>/dev/null || echo 0); n=$((n+1)); echo $n > " + count + "\n" +
+		"if [ $n -lt 3 ]; then echo 'ERROR: could not get idle state.'; else echo '<?xml version=\"1.0\"?><hierarchy><node class=\"a\" bounds=\"[0,0][1,1]\"/></hierarchy>'; fi\n"
+	p := filepath.Join(dir, "adb")
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := &ADB{R: &execx.Runner{Paths: map[string]string{"adb": p}, Timeout: 10 * time.Second}, Serial: "emulator-5580"}
+	n, err := d.UITree(context.Background())
+	if err != nil || len(n.Children) != 1 {
+		t.Fatalf("third attempt should succeed: %+v %v", n, err)
+	}
+	_ = os.Remove(count)
+	_ = os.WriteFile(count, []byte("-10"), 0o644) // never reaches a hierarchy within three attempts
+	if _, err := d.UITree(context.Background()); err == nil || !strings.Contains(err.Error(), "could not get idle state") {
+		t.Fatalf("error should carry uiautomator's message: %v", err)
 	}
 }

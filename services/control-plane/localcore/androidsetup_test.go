@@ -36,7 +36,7 @@ func fakeSDKRepo(t *testing.T) *httptest.Server {
 	abi := map[string]string{"arm64": "arm64-v8a", "amd64": "x86_64"}[runtime.GOARCH]
 	files := map[string][]byte{
 		"pt.zip":  mk(map[string]string{"platform-tools/adb": "#!/bin/sh\nexit 0\n"}),
-		"em.zip":  mk(map[string]string{"emulator/emulator": "#!/bin/sh\nexit 0\n"}),
+		"em.zip":  mk(map[string]string{"emulator/emulator": "#!/bin/sh\n[ \"$1\" = -accel-check ] && printf 'accel:\\n0\\nfake hypervisor\\naccel\\n'\nexit 0\n"}),
 		"img.zip": mk(map[string]string{abi + "/system.img": "img", abi + "/source.properties": "x"}),
 	}
 	arch := map[string]string{"arm64": "aarch64", "amd64": "x64"}[runtime.GOARCH]
@@ -153,6 +153,9 @@ func TestDesktopCoreAndroidSetup(t *testing.T) {
 		}
 		return st["state"] == "installed"
 	})
+	if a, _ := st["accel"].(map[string]any); a == nil || a["ok"] != true || a["message"] != "fake hypervisor" {
+		t.Fatalf("acceleration check after install: %v", st["accel"])
+	}
 	if b, err := os.ReadFile(filepath.Join(dir, "android-sdk-licences.json")); err != nil || !strings.Contains(string(b), "accepted_at") {
 		t.Fatalf("acceptance record: %s %v", b, err)
 	}

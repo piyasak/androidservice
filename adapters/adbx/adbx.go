@@ -150,13 +150,33 @@ func ParseHierarchy(b []byte) (adapters.UINode, error) {
 	return root, nil
 }
 
-// UITree dumps the accessibility hierarchy.
+// UITree dumps the accessibility hierarchy. Right after boot uiautomator sometimes prints an error instead
+// of a hierarchy (for example while the UI is not yet idle; seen in 2 of 6 boots on a real emulator), so a
+// dump without a hierarchy is tried again, up to three times in all.
 func (a *ADB) UITree(ctx context.Context) (adapters.UINode, error) {
-	b, err := a.run(ctx, "exec-out", "uiautomator", "dump", "/dev/tty")
-	if err != nil {
-		return adapters.UINode{}, err
+	var last []byte
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return adapters.UINode{}, ctx.Err()
+			case <-time.After(time.Duration(attempt) * time.Second):
+			}
+		}
+		b, err := a.run(ctx, "exec-out", "uiautomator", "dump", "/dev/tty")
+		if err != nil {
+			return adapters.UINode{}, err
+		}
+		if bytes.Contains(b, []byte("<hierarchy")) {
+			return ParseHierarchy(b)
+		}
+		last = b
 	}
-	return ParseHierarchy(b)
+	msg := strings.TrimSpace(string(last))
+	if len(msg) > 200 {
+		msg = msg[:200]
+	}
+	return adapters.UINode{}, adapters.Errf(adapters.CodeInternal, "ui_tree", "no hierarchy in uiautomator output: %q", msg)
 }
 
 // Install installs a verified local APK.

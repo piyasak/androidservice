@@ -24,7 +24,8 @@ func TestRealRepository(t *testing.T) {
 	if dst == "" {
 		dst = t.TempDir()
 	}
-	o := Options{SDKRoot: dst}
+	// SDKSETUP_GOOS/SDKSETUP_GOARCH plan for another host (planning only, e.g. windows/amd64 from a Mac).
+	o := Options{SDKRoot: dst, GOOS: os.Getenv("SDKSETUP_GOOS"), GOARCH: os.Getenv("SDKSETUP_GOARCH")}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
 	p, err := FetchPlan(ctx, o)
