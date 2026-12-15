@@ -204,3 +204,7 @@ jobs:
         run: |
           AVD_INTEGRATION=1 AVD_GPU=swiftshader_indirect ANDROID_SDK_ROOT="$FRESH_SDK" ANDROID_HOME= \
             go test -count=1 -timeout 30m -run TestAVDIntegrationTemplate -v ./adapters/avd/ 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Emulator processes left behind (diagnostic)
+        if: always()
+        shell: pwsh
+        run: Get-Process | Where-Object { $_.Name -match 'emulator|qemu|netsim|crashpad|adb' } | Format-Table Id,Name,StartTime -AutoSize | Out-String -Width 200

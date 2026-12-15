@@ -37,7 +37,11 @@ func TestAVDIntegrationRealEmulator(t *testing.T) {
 	sp := adapters.Spec{CPUCores: 4, RAMMB: 4096, DiskGB: 8, Width: 1080, Height: 2400, DPI: 420, ABI: c.ABIs[0],
 		AndroidVersion: c.AndroidVers[len(c.AndroidVers)-1]}
 	const id = "itest"
-	defer func() { _ = a.Delete(context.Background(), id) }()
+	defer func() {
+		if err := a.Delete(context.Background(), id); err != nil {
+			t.Errorf("delete: %v", err)
+		}
+	}()
 	if _, err := a.Create(ctx, id, sp); err != nil {
 		t.Fatal(err)
 	}

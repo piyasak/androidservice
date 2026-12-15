@@ -469,7 +469,7 @@ func (a *Adapter) Create(ctx context.Context, id string, spec adapters.Spec) (ad
 	}
 	if err := a.writeAVD(id, img, spec); err != nil {
 		_ = os.RemoveAll(a.devDir(id))
-		a.removeAVD(id)
+		_ = a.removeAVD(id)
 		return adapters.Observed{}, adapters.Errf(adapters.CodeInternal, "create", "avd files: %v", err)
 	}
 	m := meta{ID: id, Port: port, Spec: spec, Image: img}
@@ -582,9 +582,28 @@ func writeINI(path string, kv map[string]string) error {
 	return os.Rename(tmp, path)
 }
 
-func (a *Adapter) removeAVD(id string) {
-	_ = os.RemoveAll(filepath.Join(a.avdHome(), avdName(id)+".avd"))
-	_ = os.Remove(filepath.Join(a.avdHome(), avdName(id)+".ini"))
+func (a *Adapter) removeAVD(id string) error {
+	if err := removeAll(filepath.Join(a.avdHome(), avdName(id)+".avd")); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(a.avdHome(), avdName(id)+".ini")); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// removeAll removes path, retrying for up to 30 seconds. Windows refuses to delete a file another process
+// still has open, and an emulator's helper processes can keep its files open for a moment after it stopped
+// (seen on a hosted Windows runner); elsewhere the first attempt succeeds.
+func removeAll(path string) error {
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		err := os.RemoveAll(path)
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 // online reports whether adb sees the device as attached.
@@ -767,8 +786,10 @@ func (a *Adapter) Delete(ctx context.Context, id string) error {
 	if _, err := a.Stop(ctx, id); err != nil {
 		return err
 	}
-	a.removeAVD(id)
-	if err := os.RemoveAll(a.devDir(id)); err != nil {
+	if err := a.removeAVD(id); err != nil {
+		return adapters.Errf(adapters.CodeInternal, "delete", "%v", err)
+	}
+	if err := removeAll(a.devDir(id)); err != nil {
 		return adapters.Errf(adapters.CodeInternal, "delete", "%v", err)
 	}
 	return nil
@@ -939,7 +960,9 @@ func (a *Adapter) Restore(ctx context.Context, id, snapID string) (adapters.Obse
 				return adapters.Observed{}, err
 			}
 		}
-		a.removeAVD(id)
+		if err := a.removeAVD(id); err != nil {
+			return adapters.Observed{}, adapters.Errf(adapters.CodeInternal, "restore", "remove old files: %v", err)
+		}
 	default: // clone into a new device
 		a.mu.Lock()
 		port, perr := a.allocPort()
@@ -956,7 +979,7 @@ func (a *Adapter) Restore(ctx context.Context, id, snapID string) (adapters.Obse
 	m.Accounts, m.AccountsChecked = 0, false
 	dir := filepath.Join(a.avdHome(), avdName(id)+".avd")
 	if err := copyTree(filepath.Join(a.templateDir(snapID), "avd"), dir); err != nil {
-		a.removeAVD(id)
+		_ = a.removeAVD(id)
 		return adapters.Observed{}, adapters.Errf(adapters.CodeInternal, "restore", "copy: %v", err)
 	}
 	// Point the copy at its own name. Only the name lines of config.ini change: rewriting the hardware
@@ -1007,7 +1030,7 @@ func (a *Adapter) DeleteTemplate(snapID string) error {
 	if err := adapters.ValidID("delete_template", snapID); err != nil {
 		return err
 	}
-	return os.RemoveAll(a.templateDir(snapID))
+	return removeAll(a.templateDir(snapID))
 }
 
 // StopAll stops every emulator this adapter started (for example when the desktop app quits).
