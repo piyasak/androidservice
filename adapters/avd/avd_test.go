@@ -23,6 +23,11 @@ import (
 
 const fakeEmulator = `#!/bin/sh
 echo "emulator $*" >> "$LOG"
+if [ "$1" = "-accel-check" ]; then
+  code=$(cat "$STATE/accel-code" 2>/dev/null || echo 0)
+  printf 'accel:\n%s\n%s\naccel\n' "$code" "$(cat "$STATE/accel-msg" 2>/dev/null || echo 'WHPX(10.0.26100) is installed and usable.')"
+  exit "$code"
+fi
 port=""
 while [ $# -gt 0 ]; do [ "$1" = "-port" ] && port=$2; shift; done
 touch "$STATE/online-$port"
@@ -395,5 +400,57 @@ func TestProbeSeesToolsInstalledLater(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(img, "system.img"), []byte("x"), 0o644)
 	if c := a.Probe(context.Background()); !c.Supported || len(c.AndroidVers) != 1 || c.AndroidVers[0] != "15" {
 		t.Fatalf("after install: %+v", c)
+	}
+}
+
+func TestParseAccel(t *testing.T) {
+	cases := []struct {
+		out  string
+		ok   bool
+		want string
+	}{
+		{"accel:\n0\nHypervisor.Framework OS X Version 26.5\naccel\n", true, "Hypervisor.Framework OS X Version 26.5"},
+		{"accel:\r\n0\r\nWHPX(10.0.26100) is installed and usable.\r\naccel\r\n", true, "WHPX(10.0.26100) is installed and usable."},
+		{"accel:\n7\nWHPX is not installed or enabled.\naccel\n", false, "WHPX is not installed or enabled."},
+		{"garbage", false, "garbage"},
+	}
+	for _, c := range cases {
+		ok, msg := parseAccel(c.out)
+		if ok != c.ok || msg != c.want {
+			t.Errorf("%q: got %v %q", c.out, ok, msg)
+		}
+	}
+}
+
+// TestProbeWindowsAcceleration: on Windows the emulator's own check decides, and the owner is told what to do.
+func TestProbeWindowsAcceleration(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fakes")
+	}
+	img := "system-images;android-35;google_apis_playstore;x86_64"
+	e := setup(t, img)
+	e.a.o.GOOS, e.a.o.GOARCH = "windows", "amd64"
+	if c := e.a.Probe(context.Background()); !c.Supported || len(c.AndroidVers) != 1 {
+		t.Fatalf("usable WHPX: %+v", c)
+	}
+	e = setup(t, img)
+	e.a.o.GOOS, e.a.o.GOARCH = "windows", "amd64"
+	_ = os.WriteFile(filepath.Join(e.state, "accel-code"), []byte("7"), 0o644)
+	_ = os.WriteFile(filepath.Join(e.state, "accel-msg"), []byte("WHPX is not installed or enabled."), 0o644)
+	c := e.a.Probe(context.Background())
+	r := strings.Join(c.Reasons, ";")
+	if c.Supported || !strings.Contains(r, "WHPX is not installed") || !strings.Contains(r, "Windows Hypervisor Platform") {
+		t.Fatalf("missing WHPX must be explained: %+v", c)
+	}
+	// The result is cached, and a refresh (new emulator) checks again.
+	_ = os.Remove(filepath.Join(e.state, "accel-code"))
+	if c := e.a.Probe(context.Background()); c.Supported {
+		t.Fatal("cached result expected")
+	}
+	e.a.accelMu.Lock()
+	e.a.accelAt = time.Time{}
+	e.a.accelMu.Unlock()
+	if c := e.a.Probe(context.Background()); !c.Supported {
+		t.Fatalf("after re-check: %+v", c)
 	}
 }

@@ -71,8 +71,13 @@ type Adapter struct {
 	o         Options
 	ownRunner bool         // the runner was built from SDKRoot here, so Refresh may rebuild it
 	rmu       sync.RWMutex // guards o.Runner
-	mu        sync.Mutex
-	proc      map[string]*execx.Process // running emulators started by this adapter
+
+	accelMu  sync.Mutex
+	accelAt  time.Time
+	accelOK  bool
+	accelMsg string
+	mu       sync.Mutex
+	proc     map[string]*execx.Process // running emulators started by this adapter
 }
 
 var (
@@ -91,8 +96,15 @@ func DefaultSDKRoot() string {
 		}
 	}
 	home, _ := os.UserHomeDir()
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		return filepath.Join(home, "Library", "Android", "sdk")
+	case "windows":
+		// Where Android Studio puts it, so an existing SDK is found.
+		if la := os.Getenv("LOCALAPPDATA"); la != "" {
+			return filepath.Join(la, "Android", "Sdk")
+		}
+		return filepath.Join(home, "AppData", "Local", "Android", "Sdk")
 	}
 	return filepath.Join(home, "Android", "Sdk")
 }
@@ -173,6 +185,9 @@ func (a *Adapter) Refresh() {
 	a.rmu.Lock()
 	a.o.Runner = r
 	a.rmu.Unlock()
+	a.accelMu.Lock()
+	a.accelAt = time.Time{} // a new emulator: check acceleration again
+	a.accelMu.Unlock()
 }
 
 // existing returns p if it is a file, so a missing SDK binary falls back to PATH lookup.
@@ -228,7 +243,7 @@ func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 			reasons = append(reasons, "/dev/kvm not present (emulator acceleration unavailable)")
 		}
 	case "windows":
-		// WHPX/AEHD detection is phase 2b; the emulator reports a missing hypervisor at start.
+		// Checked below once the emulator is installed: it reports WHPX or AEHD itself.
 	default:
 		reasons = append(reasons, "unsupported host OS "+a.o.GOOS)
 	}
@@ -238,6 +253,11 @@ func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 	for _, b := range []string{"emulator", "adb"} {
 		if !a.runner().Has(b) {
 			reasons = append(reasons, b+" not found (install the Android SDK packages emulator and platform-tools)")
+		}
+	}
+	if a.o.GOOS == "windows" && a.runner().Has("emulator") {
+		if ok, msg := a.Accel(ctx); !ok {
+			reasons = append(reasons, "hardware acceleration unavailable: "+msg+". "+WindowsAccelHelp)
 		}
 	}
 	vers := map[string]bool{}
@@ -262,6 +282,59 @@ func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 	}
 	c.Reasons = reasons
 	return c
+}
+
+// WindowsAccelHelp is what a Windows owner does when the emulator has no hypervisor. These are admin steps;
+// the app never changes them itself.
+const WindowsAccelHelp = "Turn on \"Windows Hypervisor Platform\" in Windows Features (Control Panel > Programs > " +
+	"Turn Windows features on or off) and restart; if the PC has no Hyper-V, install the Android Emulator " +
+	"hypervisor driver (AEHD) instead. Virtualization must also be enabled in the PC's firmware (BIOS/UEFI)"
+
+// Accel runs `emulator -accel-check` and reports whether hardware acceleration is usable, with the
+// emulator's own message. Results are kept for a minute: the check takes about a second.
+func (a *Adapter) Accel(ctx context.Context) (bool, string) {
+	a.accelMu.Lock()
+	defer a.accelMu.Unlock()
+	if !a.accelAt.IsZero() && time.Since(a.accelAt) < time.Minute {
+		return a.accelOK, a.accelMsg
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	res, err := a.runner().Run(cctx, "emulator", "-accel-check")
+	ok, msg := parseAccel(string(res.Stdout) + string(res.Stderr))
+	if msg == "" && err != nil {
+		msg = err.Error()
+	}
+	if err != nil && res.ExitCode == 0 {
+		ok = false // could not run the check at all
+	}
+	a.accelAt, a.accelOK, a.accelMsg = time.Now(), ok, msg
+	return ok, msg
+}
+
+// parseAccel reads the emulator's "accel:\n<code>\n<message>\naccel" block. Code 0 means usable.
+func parseAccel(out string) (bool, string) {
+	lines := strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
+	for i, l := range lines {
+		if strings.TrimSpace(l) != "accel:" || i+1 >= len(lines) {
+			continue
+		}
+		code, err := strconv.Atoi(strings.TrimSpace(lines[i+1]))
+		if err != nil {
+			break
+		}
+		var msg []string
+		for _, m := range lines[i+2:] {
+			if strings.TrimSpace(m) == "accel" {
+				break
+			}
+			if t := strings.TrimSpace(m); t != "" {
+				msg = append(msg, t)
+			}
+		}
+		return code == 0, strings.Join(msg, " ")
+	}
+	return false, strings.TrimSpace(out)
 }
 
 func contains(l []string, s string) bool {
