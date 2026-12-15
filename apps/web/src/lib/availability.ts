@@ -73,3 +73,12 @@ export function notEnforced(engine: string | undefined, abi: string | undefined,
   if (!honors) return []
   return ['cpu', 'ram', 'disk', 'display'].filter((d) => !honors.includes(d))
 }
+
+/** For each engine an online worker supports, whether it can give this hardware ('' = yes, else why not). */
+export function fitByEngine(p: Shape, workers: FitWorker[] | null): { engine: string; problem: string }[] {
+  if (!workers) return []
+  const engines = new Set(
+    workers.filter((w) => w.status === 'online' && !w.draining).flatMap((w) => (w.capabilities ?? []).filter((c) => c.supported).map((c) => c.engine)),
+  )
+  return [...engines].sort().map((engine) => ({ engine, problem: profileFit(p, workers, engine) }))
+}

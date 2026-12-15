@@ -130,6 +130,10 @@ export interface Profile {
   android_version: string
   /** Built-in hardware preset the profile was made from ('' for a custom profile). */
   preset?: string
+  /** The template new devices start from (one per workspace). */
+  is_default?: boolean
+  /** Devices made from this template (they keep their own copy of its hardware). */
+  device_count?: number
 }
 
 /** A built-in class of device, described by its hardware only (no make, model or identity). */
