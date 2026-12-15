@@ -291,8 +291,12 @@ accepted by the owner): emulator 37.3.10, platform-tools 37.0.3, `system-images;
   with real-path checks (no zip slip, no escaping symlinks) and moves each package into place only when
   complete. Install refuses to start until every licence the packages need has an acceptance with the
   SHA-256 of the exact text shown; acceptances are kept in the app's data folder
-  (`android-sdk-licences.json`). It also writes each package's `package.xml` as sdkmanager does: without
-  the system image's one, the guest's UI tree dump failed (2 of 2 boots), and with it, it worked (3 of 3).
+  (`android-sdk-licences.json`). It also writes each package's `package.xml` as sdkmanager does.
+  *Correction (2026-12-15):* this entry first said the emulator needs the system image's `package.xml` for
+  the guest's UI tree dump. That was wrong: the dump also failed on the owner's own sdkmanager SDK (2 of 6
+  boots). The real cause is that `uiautomator dump` sometimes answers with an error right after boot; the
+  adapter now retries it (6 of 6 boots passed). The `package.xml` files stay, so the SDK matches one that
+  sdkmanager installed.
   When the install ends, the engine re-reads the SDK and the worker reports it at once, with no restart.
   The routes are `/desktop/android-sdk` (status), `/install` and `/cancel`, reached only through the
   webview. Real run on the owner's Mac into an empty folder: 2.12 GB downloaded and installed in 1 min 41 s

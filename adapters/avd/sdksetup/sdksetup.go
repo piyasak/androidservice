@@ -53,8 +53,8 @@ type Package struct {
 	URL      string `json:"-"`
 	Size     int64  `json:"size"`
 	SHA1     string `json:"-"`
-	// Manifest is the package.xml written next to the installed package, as sdkmanager writes it. The
-	// emulator reads it: without the system image's package.xml the guest's UI tree dump fails.
+	// Manifest is the package.xml written next to the installed package, as sdkmanager writes it, so the SDK
+	// looks the same as one sdkmanager installed (sdkmanager and Android Studio read these files).
 	Manifest []byte `json:"-"`
 }
 
@@ -394,8 +394,7 @@ func localManifest(rootAttrs []xml.Attr, p Package, licence string) []byte {
 	b.WriteString(`    <localPackage path="` + xmlText.Replace(p.Path) + `" obsolete="false">`)
 	inner := reArchives.ReplaceAllString(reChannel.ReplaceAllString(string(p.Manifest), ""), "")
 	if !strings.Contains(inner, "<abis>") {
-		// sdkmanager adds the ABI list on its own line. The emulator reads this file line by line: with <abis>
-		// on the <abi> line the guest's UI tree dump fails (measured on emulator 37.3.10).
+		// sdkmanager adds the ABI list on its own line; written the same way.
 		inner = reABI.ReplaceAllString(inner, "$1$2\n$1<abis>$3</abis>")
 	}
 	b.WriteString(inner)
