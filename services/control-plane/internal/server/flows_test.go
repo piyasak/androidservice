@@ -716,3 +716,16 @@ func TestHardwarePresetProfiles(t *testing.T) {
 		t.Fatalf("bare profile: %d %v", code, out)
 	}
 }
+
+// A device runs the Android version of its image, whatever version its profile was written for.
+func TestDeviceTakesAndroidVersionFromImage(t *testing.T) {
+	e := newEnv(t)
+	e.startWorker(admin, "w-ver", nil)
+	p := e.req(201, admin, "POST", "/api/v1/profiles", map[string]any{"name": "mid-x86", "preset": "phone-mid", "abi": "x86_64", "android_version": "15"})
+	_, img := e.catalog(admin)
+	d := e.req(202, admin, "POST", "/api/v1/devices", map[string]any{"name": "ver-1", "profile_id": p["id"], "image_id": img})
+	spec := d["device"].(map[string]any)["requested_spec"].(map[string]any)
+	if spec["android_version"] != "14" {
+		t.Fatalf("requested_spec android_version = %v, want the image's 14", spec["android_version"])
+	}
+}
