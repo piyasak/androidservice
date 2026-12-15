@@ -78,8 +78,16 @@ onBeforeUnmount(() => clearTimeout(timer))
     <p v-if="!st && !loadErr" class="text-sm text-muted">Checking this computer…</p>
     <ErrorText v-if="loadErr" :error="loadErr" />
 
-    <Card v-if="st?.state === 'installed'" data-testid="setup-installed">
+    <Card v-if="st?.state === 'installed' && st.accel && !st.accel.ok" title="Installed, but this computer cannot run it yet" data-testid="setup-no-accel">
+      <p class="text-sm">Android needs hardware virtualization, and the emulator reports: <span class="font-medium">{{ st.accel.message || 'not available' }}</span></p>
+      <p v-if="st.accel.help" class="mt-2 text-sm">{{ st.accel.help }}.</p>
+      <p class="mt-2 text-xs text-muted">These are administrator settings: DroidFleet never changes them for you. Simulated devices keep working meanwhile.</p>
+      <div class="mt-4 flex gap-2"><Button variant="primary" @click="load">Check again</Button><Button @click="router.push('/')">Overview</Button></div>
+    </Card>
+
+    <Card v-else-if="st?.state === 'installed'" data-testid="setup-installed">
       <p class="text-sm"><span class="font-medium text-ok">Real Android is ready.</span> New devices can use the Android 15 image.</p>
+      <p v-if="st.accel" class="mt-1 text-xs text-muted">Acceleration: {{ st.accel.message }}</p>
       <p class="mt-1 text-xs text-muted">Android SDK: <code>{{ st.sdk_root }}</code></p>
       <div class="mt-4 flex gap-2">
         <Button variant="primary" @click="router.push('/devices')">Create a device</Button>

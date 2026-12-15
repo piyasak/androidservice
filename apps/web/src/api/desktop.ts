@@ -34,6 +34,8 @@ export interface AndroidSetup {
   bytes: number
   progress?: SetupProgress
   error?: string
+  /** The emulator's hardware acceleration check, once installed. Android cannot run without it. */
+  accel?: { ok: boolean; message: string; help?: string }
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
