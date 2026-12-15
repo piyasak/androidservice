@@ -26,7 +26,7 @@ func TestAVDIntegrationRealEmulator(t *testing.T) {
 	if runs <= 0 {
 		runs = 3
 	}
-	a := New(Options{DataDir: t.TempDir()})
+	a := New(Options{DataDir: t.TempDir(), GPU: os.Getenv("AVD_GPU")}) // AVD_GPU=swiftshader_indirect on GPU-less CI
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	c := a.Probe(ctx)
@@ -93,7 +93,7 @@ func TestAVDIntegrationTemplate(t *testing.T) {
 	if os.Getenv("AVD_INTEGRATION") != "1" {
 		t.Skip("set AVD_INTEGRATION=1 to boot a real emulator")
 	}
-	a := New(Options{DataDir: t.TempDir()})
+	a := New(Options{DataDir: t.TempDir(), GPU: os.Getenv("AVD_GPU")}) // AVD_GPU=swiftshader_indirect on GPU-less CI
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	c := a.Probe(ctx)
@@ -153,7 +153,7 @@ func TestAccelHostReport(t *testing.T) {
 	if os.Getenv("AVD_ACCEL_REPORT") != "1" {
 		t.Skip("set AVD_ACCEL_REPORT=1")
 	}
-	a := New(Options{DataDir: t.TempDir()})
+	a := New(Options{DataDir: t.TempDir(), GPU: os.Getenv("AVD_GPU")}) // AVD_GPU=swiftshader_indirect on GPU-less CI
 	t.Logf("sdk root: %s", a.SDKRoot())
 	if !a.runner().Has("emulator") {
 		t.Logf("RESULT emulator not installed under the SDK root; nothing to check")

@@ -169,3 +169,38 @@ jobs:
           name: desktop-${{ runner.os }}
           path: out/
           retention-days: 14
+
+  # Real Android on a hosted Windows runner (ADR 0006 phase 2b). Manual only: it downloads 2.2 GB. The
+  # runner image's own Android SDK has Google's licences accepted by the image (as every Android CI job
+  # relies on); the installer test proceeds only for licences accepted there, and installs into a fresh
+  # folder so DroidFleet's own installer is what gets tested.
+  real-android-windows:
+    name: Real Android (Windows x64, manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install the SDK with DroidFleet's installer into a fresh folder
+        run: |
+          fresh="$RUNNER_TEMP/df-sdk"
+          mkdir -p "$fresh"
+          echo "FRESH_SDK=$fresh" >> "$GITHUB_ENV"
+          SDKSETUP_REAL=1 SDKSETUP_INSTALL_TO="$fresh" ANDROID_SDK_ROOT="C:\Android\android-sdk" \
+            go test -count=1 -timeout 60m -run TestRealRepository -v ./adapters/avd/sdksetup/ 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Acceleration and probe with that SDK
+        run: AVD_ACCEL_REPORT=1 ANDROID_SDK_ROOT="$FRESH_SDK" ANDROID_HOME= go test -count=1 -run TestAccelHostReport -v ./adapters/avd/ | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Boot real Android (cold boot, UI tree, snapshot starts)
+        run: |
+          AVD_INTEGRATION=1 AVD_BOOT_RUNS=3 AVD_GPU=swiftshader_indirect ANDROID_SDK_ROOT="$FRESH_SDK" ANDROID_HOME= \
+            go test -count=1 -timeout 30m -run TestAVDIntegrationRealEmulator -v ./adapters/avd/ 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Template, clone and reset (plain copy on Windows)
+        run: |
+          AVD_INTEGRATION=1 AVD_GPU=swiftshader_indirect ANDROID_SDK_ROOT="$FRESH_SDK" ANDROID_HOME= \
+            go test -count=1 -timeout 30m -run TestAVDIntegrationTemplate -v ./adapters/avd/ 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
