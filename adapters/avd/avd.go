@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -592,6 +593,34 @@ func (a *Adapter) online(ctx context.Context, port int) bool {
 	return err == nil && devs[serial(port)] == "device"
 }
 
+// waitGone waits until the emulator on port has really exited: adb no longer lists it, in any state, and its
+// console port is closed. On Windows emulator.exe is a launcher that returns as soon as it is told to quit,
+// while the VM process goes on saving its quick-boot snapshot, so the launcher exiting is not enough.
+func (a *Adapter) waitGone(ctx context.Context, port int, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for {
+		devs, err := adbx.Devices(ctx, a.runner())
+		_, listed := devs[serial(port)]
+		if err == nil && !listed && !consoleOpen(port) {
+			return true
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return false
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// consoleOpen reports whether something listens on the emulator console port (loopback only).
+func consoleOpen(port int) bool {
+	c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 300*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
 func (a *Adapter) running(id string) *execx.Process {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -655,6 +684,8 @@ func (a *Adapter) Start(ctx context.Context, id string) (adapters.Observed, erro
 	}
 	m, _ := a.readMeta(id)
 	if a.running(id) == nil {
+		// The device's previous VM may still be exiting (Windows: after its launcher returned).
+		a.waitGone(ctx, m.Port, 90*time.Second)
 		args := []string{"-avd", avdName(id), "-port", strconv.Itoa(m.Port), "-no-window", "-no-audio", "-no-boot-anim",
 			"-gpu", a.o.GPU, "-no-metrics"}
 		p, err := a.runner().Start("emulator", filepath.Join(a.devDir(id), "emulator.log"), args...)
@@ -720,12 +751,8 @@ func (a *Adapter) Stop(ctx context.Context, id string) (adapters.Observed, error
 			_ = p.Kill()
 			return adapters.Observed{}, adapters.Errf(adapters.CodeTimeout, "stop", "deadline exceeded; emulator killed")
 		}
-	} else {
-		deadline := time.Now().Add(60 * time.Second)
-		for a.online(ctx, m.Port) && time.Now().Before(deadline) {
-			time.Sleep(time.Second)
-		}
 	}
+	a.waitGone(ctx, m.Port, 90*time.Second)
 	return a.Inspect(ctx, id)
 }
 

@@ -31,7 +31,8 @@ fi
 port=""
 while [ $# -gt 0 ]; do [ "$1" = "-port" ] && port=$2; shift; done
 touch "$STATE/online-$port"
-while [ -f "$STATE/online-$port" ]; do sleep 0.1; done
+while [ -f "$STATE/online-$port" ] && [ ! -f "$STATE/killed-$port" ]; do sleep 0.1; done
+rm -f "$STATE/killed-$port"
 `
 
 const fakeADB = `#!/bin/sh
@@ -43,7 +44,14 @@ if [ "$1" = devices ]; then
 fi
 port=${2#emulator-}; shift 2
 case "$*" in
-  "emu kill") rm -f "$STATE/online-$port"; echo OK ;;
+  "emu kill")
+    if [ -f "$STATE/slowkill" ]; then
+      # Windows: the launcher returns at once; the VM stays listed while it saves its snapshot.
+      touch "$STATE/killed-$port"; (sleep 1.5; rm -f "$STATE/online-$port") >/dev/null 2>&1 &
+    else
+      rm -f "$STATE/online-$port"
+    fi
+    echo OK ;;
   "shell dumpsys account") echo "User UserInfo{0:Owner:c13} running:"; echo "  Accounts: $(cat "$STATE/accounts" 2>/dev/null || echo 0)" ;;
   "shell pm list packages -3") echo "package:com.example.shop" ;;
   "shell pm clear "*) echo Success ;;
@@ -453,4 +461,34 @@ func TestProbeWindowsAcceleration(t *testing.T) {
 	if c := e.a.Probe(context.Background()); !c.Supported {
 		t.Fatalf("after re-check: %+v", c)
 	}
+}
+
+// TestStopWaitsForTheVMNotTheLauncher: on Windows emulator.exe returns as soon as it is told to quit while
+// the VM is still saving its snapshot (seen on a hosted Windows runner). Stop must report stopped only once
+// the VM is gone, and a start right after must not collide with it.
+func TestStopWaitsForTheVMNotTheLauncher(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fakes")
+	}
+	e := setup(t, playImg)
+	ctx := context.Background()
+	if _, err := e.a.Create(ctx, "d1", spec); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := e.a.Start(ctx, "d1"); err != nil || o.State != adapters.StateRunning {
+		t.Fatal(o, err)
+	}
+	_ = os.WriteFile(filepath.Join(e.state, "slowkill"), nil, 0o644)
+	t0 := time.Now()
+	o, err := e.a.Stop(ctx, "d1")
+	if err != nil || o.State != adapters.StateStopped {
+		t.Fatalf("stop: %+v %v", o, err)
+	}
+	if d := time.Since(t0); d < time.Second {
+		t.Fatalf("stop returned after %s, before the VM left", d)
+	}
+	if o, err := e.a.Start(ctx, "d1"); err != nil || o.State != adapters.StateRunning {
+		t.Fatal("restart", o, err)
+	}
+	_, _ = e.a.Stop(ctx, "d1")
 }
