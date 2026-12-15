@@ -25,6 +25,8 @@ export interface DeviceSpec {
   dpi?: number
   abi?: string
   android_version?: string
+  /** Clone discards whatever was done on it at every start. */
+  fresh_start?: boolean
 }
 
 export interface Device {

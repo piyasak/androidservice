@@ -420,3 +420,17 @@ func (a *Adapter) Restore(ctx context.Context, id, snapshotID string) (adapters.
 }
 
 var _ adapters.Runtime = (*Adapter)(nil)
+
+// SetFreshStart records "fresh on every start" for a device. The mock only records it (it shows up in the
+// device's spec); it does not simulate the discard.
+func (a *Adapter) SetFreshStart(id string, on bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	d, ok := a.devices[id]
+	if !ok {
+		return adapters.Errf(adapters.CodeNotFound, "fresh_start", "device %s not found", id)
+	}
+	d.Spec.FreshStart = on
+	a.persist()
+	return nil
+}

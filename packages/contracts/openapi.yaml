@@ -204,7 +204,7 @@ paths:
       tags: [devices]
       x-permission: device.manage
       summary: "Create a device from a snapshot"
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [snapshot_id, name], properties: {snapshot_id: {type: string, format: uuid}, name: {type: string}, labels: {$ref: '#/components/schemas/Labels'}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [snapshot_id, name], properties: {snapshot_id: {type: string, format: uuid}, name: {type: string}, labels: {$ref: '#/components/schemas/Labels'}, fresh_start: {type: boolean, default: false, description: "Discard whatever is done on the clone at every start (it boots from the snapshot's state each time). avd and mock engines only; 422 fresh_start_unsupported otherwise."}}}}}}
       responses:
         '202': {description: accepted, content: {application/json: {schema: {type: object, properties: {device_id: {type: string, format: uuid}, operation_id: {type: string, format: uuid}}}}}}
         '409': {description: snapshot_not_ready, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
