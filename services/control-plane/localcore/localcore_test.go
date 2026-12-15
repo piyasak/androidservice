@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -189,7 +190,7 @@ func TestDesktopCoreEndToEnd(t *testing.T) {
 	image := h.findID("/api/v1/images", "name", "mock-android-14-x86_64")
 	// Phase 2: besides mock images, only the built-in avd entry (real Android, downloaded by the owner).
 	for _, im := range items(h.req(200, "GET", "/api/v1/images", nil)) {
-		if im["engine"] != "mock" && (im["engine"] != "avd" || im["source_ref"] != server.AVDImageSourceRef) {
+		if im["engine"] != "mock" && (im["engine"] != "avd" || im["source_ref"] != hostAVDRef()) {
 			t.Fatalf("unexpected non-mock image in the desktop catalog: %v", im)
 		}
 	}
@@ -312,8 +313,8 @@ func TestDesktopCoreRealAndroid(t *testing.T) {
 	h := start(t, t.TempDir())
 	defer func() { _ = h.c.Close() }()
 	h.workerOnline()
-	profile := h.findID("/api/v1/profiles", "name", "phone-arm64")
-	image := h.findID("/api/v1/images", "name", "android-15-google-play-arm64")
+	profile := h.findID("/api/v1/profiles", "name", hostAVDProfile())
+	image := h.findID("/api/v1/images", "name", hostAVDImage())
 	t0 := time.Now()
 	dev := h.req(202, "POST", "/api/v1/devices", map[string]any{"name": "real-1", "profile_id": profile, "image_id": image, "start": true})
 	d := dev["device"].(map[string]any)
@@ -380,8 +381,8 @@ func TestDesktopCoreRealTemplate(t *testing.T) {
 	h := start(t, t.TempDir())
 	defer func() { _ = h.c.Close() }()
 	h.workerOnline()
-	profile := h.findID("/api/v1/profiles", "name", "phone-arm64")
-	image := h.findID("/api/v1/images", "name", "android-15-google-play-arm64")
+	profile := h.findID("/api/v1/profiles", "name", hostAVDProfile())
+	image := h.findID("/api/v1/images", "name", hostAVDImage())
 	state := func(id string) any { return h.req(200, "GET", "/api/v1/devices/"+id, nil)["state"] }
 	timed := func(what string, limit time.Duration, fn func() bool) {
 		t0 := time.Now()
@@ -425,4 +426,26 @@ func TestDesktopCoreRealTemplate(t *testing.T) {
 		name := h.req(200, "GET", "/api/v1/devices/"+id, nil)["name"].(string)
 		h.req(202, "DELETE", "/api/v1/devices/"+id+"?confirm="+name, nil)
 	}
+}
+
+// The desktop catalog offers the real-Android entry for this computer's CPU only.
+func hostAVDRef() string {
+	if runtime.GOARCH == "amd64" {
+		return server.AVDImageSourceRefX86
+	}
+	return server.AVDImageSourceRef
+}
+
+func hostAVDProfile() string {
+	if runtime.GOARCH == "amd64" {
+		return "phone-x86_64"
+	}
+	return "phone-arm64"
+}
+
+func hostAVDImage() string {
+	if runtime.GOARCH == "amd64" {
+		return "android-15-google-play-x86_64"
+	}
+	return "android-15-google-play-arm64"
 }

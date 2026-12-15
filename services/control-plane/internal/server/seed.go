@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -171,21 +172,51 @@ func (s *Server) seedCatalog(ctx context.Context, tx pgx.Tx, tid string, withRed
 	return nil
 }
 
-// AVDImageSourceRef is the Android SDK system image the built-in avd catalog entry uses ('/' form of the
-// sdkmanager id; the avd adapter accepts both forms).
-const AVDImageSourceRef = "system-images/android-35/google_apis_playstore/arm64-v8a"
+// AVDImageSourceRef and AVDImageSourceRefX86 are the Android SDK system images of the built-in avd catalog
+// entries ('/' form of the sdkmanager id; the avd adapter accepts both forms): arm64 for Apple Silicon Macs,
+// x86_64 for Windows PCs (and Linux hosts with KVM).
+const (
+	AVDImageSourceRef    = "system-images/android-35/google_apis_playstore/arm64-v8a"
+	AVDImageSourceRefX86 = "system-images/android-35/google_apis_playstore/x86_64"
+)
+
+type avdEntry struct{ profile, image, abi, ref string }
+
+var avdEntries = []avdEntry{
+	{"phone-arm64", "android-15-google-play-arm64", "arm64-v8a", AVDImageSourceRef},
+	{"phone-x86_64", "android-15-google-play-x86_64", "x86_64", AVDImageSourceRefX86},
+}
+
+// hostABI is the Android ABI this computer's CPU runs natively ("" if none).
+func hostABI() string {
+	switch runtime.GOARCH {
+	case "arm64":
+		return "arm64-v8a"
+	case "amd64":
+		return "x86_64"
+	}
+	return ""
+}
 
 // ensureAVDCatalog adds, if missing, a phone profile and an image record for real Android 15 on the
-// Android Emulator (Apple Silicon). The image is approved only in local (desktop) mode, where the owner
-// installed it; a server tenant's owner approves it in the catalog. Idempotent.
+// Android Emulator. In local (desktop) mode only the entry for this computer's CPU is added, approved: the
+// owner installs that image through first-launch setup. A server tenant gets both, and its owner approves
+// them in the catalog. Idempotent.
 func (s *Server) ensureAVDCatalog(ctx context.Context, tx pgx.Tx, tid string) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO device_profiles(tenant_id,name,cpu_cores,ram_mb,disk_gb,width,height,dpi,abi,android_version)
-		VALUES ($1,'phone-arm64',4,4096,8,1080,2400,420,'arm64-v8a','15') ON CONFLICT (tenant_id,name) DO NOTHING`, tid); err != nil {
-		return err
+	for _, e := range avdEntries {
+		if s.cfg.LocalMode && e.abi != hostABI() {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO device_profiles(tenant_id,name,cpu_cores,ram_mb,disk_gb,width,height,dpi,abi,android_version)
+			VALUES ($1,$2,4,4096,8,1080,2400,420,$3,'15') ON CONFLICT (tenant_id,name) DO NOTHING`, tid, e.profile, e.abi); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO android_images(tenant_id,name,engine,abi,android_version,source_ref,license_note,approved)
+			VALUES ($1,$2,'avd',$3,'15',$4,$5,$6) ON CONFLICT (tenant_id,name) DO NOTHING`,
+			tid, e.image, e.abi, e.ref, "Real Android 15 with Google Play (Android Emulator system image). Downloaded from Google by the owner under the Android SDK licence; not redistributed by DroidFleet.",
+			s.cfg.LocalMode); err != nil {
+			return err
+		}
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO android_images(tenant_id,name,engine,abi,android_version,source_ref,license_note,approved)
-		VALUES ($1,'android-15-google-play-arm64','avd','arm64-v8a','15',$2,$3,$4) ON CONFLICT (tenant_id,name) DO NOTHING`,
-		tid, AVDImageSourceRef, "Real Android 15 with Google Play (Android Emulator system image). Downloaded from Google by the owner under the Android SDK licence; not redistributed by DroidFleet.",
-		s.cfg.LocalMode)
-	return err
+	return nil
 }
