@@ -60,9 +60,9 @@ describe('profileFit', () => {
       status: 'online',
       draining: false,
       capabilities: [
-        { engine: 'mock', supported: true, reasons: null, abis: ['arm64-v8a', 'x86_64'], max_cpu: 16, max_ram_mb: 16384, max_width: 2160, max_height: 3840, honors: ['cpu', 'ram', 'disk', 'display'] },
-        { engine: 'avd', supported: true, reasons: null, abis: ['arm64-v8a'], max_cpu: 4, max_ram_mb: 8192, max_width: 2160, max_height: 3840, honors: ['cpu', 'ram', 'disk', 'display'] },
-        { engine: 'redroid', supported: true, reasons: null, abis: ['arm64-v8a'], max_cpu: 4, max_ram_mb: 16384, max_width: 2160, max_height: 3840, honors: ['cpu', 'ram', 'display'] },
+        { engine: 'mock', supported: true, reasons: null, abis: ['arm64-v8a', 'x86_64'], details: { max_cpu: 16, max_ram_mb: 16384, max_width: 2160, max_height: 3840, honors: ['cpu', 'ram', 'disk', 'display'] } },
+        { engine: 'avd', supported: true, reasons: null, abis: ['arm64-v8a'], details: { max_cpu: 4, max_ram_mb: 8192, max_width: 2160, max_height: 3840, honors: ['cpu', 'ram', 'disk', 'display'] } },
+        { engine: 'redroid', supported: true, reasons: null, abis: ['arm64-v8a'], details: { max_cpu: 4, max_ram_mb: 16384, max_width: 2160, max_height: 3840, honors: ['cpu', 'ram', 'display'] } },
       ],
     },
   ]

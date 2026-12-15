@@ -44,7 +44,8 @@ function capsFor(workers: FitWorker[], abi: string, engine?: string): Capability
     .filter((c) => c.supported && (!engine || c.engine === engine) && (c.abis ?? []).includes(abi))
 }
 
-function limitsExceeded(p: Shape, c: Capability): string[] {
+function limitsExceeded(p: Shape, cap: Capability): string[] {
+  const c = cap.details ?? {}
   const out: string[] = []
   if (c.max_cpu && p.cpu_cores > c.max_cpu) out.push(`needs ${p.cpu_cores} vCPUs, at most ${c.max_cpu}`)
   if (c.max_ram_mb && p.ram_mb > c.max_ram_mb) out.push(`needs ${p.ram_mb} MB RAM, at most ${c.max_ram_mb}`)
@@ -68,7 +69,7 @@ export function profileFit(p: Shape, workers: FitWorker[] | null, engine?: strin
 /** Hardware dimensions (cpu, ram, disk, display) an engine does not enforce on the workers that run it. */
 export function notEnforced(engine: string | undefined, abi: string | undefined, workers: FitWorker[] | null): string[] {
   if (!workers || !engine || !abi) return []
-  const c = capsFor(workers, abi, engine).find((x) => x.honors)
-  if (!c) return []
-  return ['cpu', 'ram', 'disk', 'display'].filter((d) => !c.honors!.includes(d))
+  const honors = capsFor(workers, abi, engine).find((x) => x.details?.honors)?.details?.honors
+  if (!honors) return []
+  return ['cpu', 'ram', 'disk', 'display'].filter((d) => !honors.includes(d))
 }

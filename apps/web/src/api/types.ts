@@ -77,13 +77,18 @@ export interface Capability {
   supported: boolean
   reasons: string[] | null
   abis: string[] | null
+  /** The full probe result, including the engine's limits and the hardware it enforces. */
+  details?: CapabilityDetails | null
+}
+
+export interface CapabilityDetails {
   max_cpu?: number
   max_ram_mb?: number
   max_width?: number
   max_height?: number
   /** Hardware dimensions the engine enforces: cpu, ram, disk, display. */
   honors?: string[]
-  details?: Record<string, unknown> | null
+  [key: string]: unknown
 }
 
 export interface Worker {
