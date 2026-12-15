@@ -143,6 +143,45 @@ Evidence:
   - Android 15
 - Redroid was not booted here: it needs a Linux host.
 
+Hardware templates (2026-12-15): profiles are now hardware templates the owner manages in the web UI and in
+the desktop app (Catalog, first tab). A template can be:
+- created from a preset or from scratch
+- edited with `PATCH /profiles/{id}`; devices already made from it keep the hardware they were created with
+- duplicated
+- reset to its preset with `POST /profiles/{id}/reset`; the button shows only when the template differs from
+  the preset
+- made the default with `POST /profiles/{id}/default`; there is one default per workspace
+
+How the default works:
+- Create device preselects it, and an API call without `profile_id` uses it.
+- Deleting the default hands the default back to the built-in mid-range phone.
+- The desktop app starts with the mid-range phone as default.
+- The desktop app seeds its built-in templates only once, so a template the owner deletes does not come back
+  at the next start (migration 0003).
+
+The template editor checks the values live against each engine on this computer (or the online workers).
+Evidence:
+- Go suite (`go test -count=1 -p 1 ./...` against local PostgreSQL): 19 packages pass. New
+  `TestHardwareTemplates` covers:
+  - edit, with the existing device unchanged
+  - validation 422 and name clash 409
+  - viewer 403 and other tenant 404
+  - reset, and reset refused for a custom template
+  - a single default, and a device without a template
+  - handing the default back after a delete
+
+  The desktop end-to-end test now checks the default template, a device created without a template, and that a
+  deleted built-in template stays deleted across a restart.
+- `make web-test`: 42/42 tests pass.
+- Checked in the UI against the desktop core with the owner's Android SDK:
+  - edit phone-mid
+  - a 32 vCPU value flagged for both engines on this 14-core Mac
+  - duplicate, set default, reset
+  - Create device preselects the new default
+  - no page errors, and no horizontal overflow at 400 px
+- `make desktop-web desktop-macos`, then `./scripts/desktop-selftest.sh` on the built app: 9/9 steps passed,
+  `ok: true`.
+
 ## Desktop app, ADR 0006 phase 1 (2026-12-10)
 Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
 results say nothing about Android Emulator performance.
