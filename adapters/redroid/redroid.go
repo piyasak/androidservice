@@ -70,7 +70,10 @@ func abi() []string {
 // Probe checks every prerequisite and reports each missing one as a reason.
 func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 	c := adapters.Capabilities{Engine: adapters.EngineRedroid, ABIs: abi(), MaxCPU: runtime.NumCPU(), MaxRAMMB: 16384, MaxWidth: 2160, MaxHeight: 3840,
-		StreamJPEG: true, UITree: true, AndroidVers: []string{"11", "12", "13", "14", "15"}}
+		StreamJPEG: true, UITree: true, AndroidVers: []string{"11", "12", "13", "14", "15"},
+		// docker --cpus/--memory and the redroid display boot arguments. /data is a host directory, so its
+		// size is bounded by the host disk, not by the profile.
+		Honors: []string{adapters.HWCPU, adapters.HWRAM, adapters.HWDisplay}}
 	var reasons []string
 	if a.o.GOOS != "linux" {
 		reasons = append(reasons, "redroid requires a Linux host kernel")

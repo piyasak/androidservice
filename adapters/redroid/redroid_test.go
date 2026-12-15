@@ -7,10 +7,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -174,5 +177,37 @@ func TestProbeRejectsNonLinuxHost(t *testing.T) {
 	c := a.Probe(context.Background())
 	if c.Supported || !strings.Contains(strings.Join(c.Reasons, ";"), "Linux host kernel") {
 		t.Fatalf("expected unsupported on a non-Linux host: %+v", c)
+	}
+}
+
+// Every built-in hardware preset maps onto the container: vCPUs and memory as docker limits, the screen as
+// redroid boot arguments.
+func TestRedroidAppliesHardwarePresets(t *testing.T) {
+	ctx := context.Background()
+	for _, p := range adapters.HardwarePresets {
+		t.Run(p.ID, func(t *testing.T) {
+			if p.CPUCores > runtime.NumCPU() {
+				t.Skipf("preset needs %d vCPUs, this host has %d", p.CPUCores, runtime.NumCPU())
+			}
+			a, logf, _ := setup(t)
+			s := spec
+			s.CPUCores, s.RAMMB, s.DiskGB, s.Width, s.Height, s.DPI = p.CPUCores, p.RAMMB, p.DiskGB, p.Width, p.Height, p.DPI
+			if _, err := a.Create(ctx, "dev1", s); err != nil {
+				t.Fatal(err)
+			}
+			log, _ := os.ReadFile(logf)
+			for _, want := range []string{
+				fmt.Sprintf("--memory %dm", p.RAMMB), fmt.Sprintf("--cpus %d", p.CPUCores),
+				fmt.Sprintf("androidboot.redroid_width=%d", p.Width), fmt.Sprintf("androidboot.redroid_height=%d", p.Height),
+				fmt.Sprintf("androidboot.redroid_dpi=%d", p.DPI),
+			} {
+				if !strings.Contains(string(log), want) {
+					t.Errorf("docker create lacks %q:\n%s", want, log)
+				}
+			}
+		})
+	}
+	if c := New(Options{GOOS: "linux"}).Probe(ctx); slices.Contains(c.Honors, adapters.HWDisk) {
+		t.Fatal("redroid must not claim to enforce disk size: /data is a host directory")
 	}
 }
