@@ -132,8 +132,9 @@ const selftestJS = `(async () => {
     step('events_websocket');
     await until('embedded worker online', async () => list(await api('GET', '/workers')).some((w) => w.status === 'online'));
     step('worker_online');
-    const profile = list(await api('GET', '/profiles')).find((p) => p.name === 'phone-small');
-    const image = list(await api('GET', '/images')).find((i) => i.name === 'mock-android-14-x86_64');
+    // The desktop catalog only offers profiles for this computer's CPU; pair one with the mock image of that ABI.
+    const profile = list(await api('GET', '/profiles')).find((p) => p.name === 'phone-mid');
+    const image = list(await api('GET', '/images')).find((i) => i.engine === 'mock' && i.abi === profile.abi);
     const created = await api('POST', '/devices', { name: 'selftest-' + Date.now(), profile_id: profile.id, image_id: image.id, start: true });
     const dev = created.device;
     if (dev.engine !== 'mock') throw new Error('device engine is ' + dev.engine);

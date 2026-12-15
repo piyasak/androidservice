@@ -196,6 +196,7 @@ func (s *Server) tenantRoutes(r chi.Router) {
 	r.Post("/workers/{id}/revoke", s.route(auth.PermWorkerManage, s.revokeWorker))
 	r.Get("/capabilities", s.route(auth.PermRead, s.capabilities))
 	// Catalog.
+	r.Get("/hardware-presets", s.route(auth.PermRead, s.listHardwarePresets))
 	r.Get("/profiles", s.route(auth.PermRead, s.listProfiles))
 	r.Post("/profiles", s.route(auth.PermCatalogManage, s.createProfile))
 	r.Delete("/profiles/{id}", s.route(auth.PermCatalogManage, s.deleteProfile))
