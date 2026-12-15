@@ -56,7 +56,7 @@ case "$*" in
   "shell pm list packages -3") echo "package:com.example.shop" ;;
   "shell pm clear "*) echo Success ;;
   *getprop*) echo 1 ;;
-  "emu avd snapshot"*) echo OK ;;
+  "emu avd snapshot"*) if [ -f "$STATE/savefail" ]; then echo "KO: not enough disk space"; else echo OK; fi ;;
   *screencap*) cat "$STATE/screen.png" ;;
   install*) echo Success ;;
 esac
@@ -491,4 +491,70 @@ func TestStopWaitsForTheVMNotTheLauncher(t *testing.T) {
 		t.Fatal("restart", o, err)
 	}
 	_, _ = e.a.Stop(ctx, "d1")
+}
+
+// TestFreshStartAndExplicitSave: a normal stop saves the snapshot through the console (the emulator's own
+// save on exit is skipped after a short run); a fresh device starts with -no-snapshot-save and is not saved;
+// a forced save (the scrub after a clone) that fails is an error.
+func TestFreshStartAndExplicitSave(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fakes")
+	}
+	e := setup(t, playImg)
+	ctx := context.Background()
+	if _, err := e.a.Create(ctx, "d1", spec); err != nil {
+		t.Fatal(err)
+	}
+	logOf := func() string {
+		b, _ := os.ReadFile(e.log)
+		_ = os.WriteFile(e.log, nil, 0o644)
+		return string(b)
+	}
+	const save = "adb -s emulator-5580 emu avd snapshot save default_boot"
+	if _, err := e.a.Start(ctx, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.Stop(ctx, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	if l := logOf(); !strings.Contains(l, save) || strings.Contains(l, "-no-snapshot-save") {
+		t.Fatalf("normal device: want an explicit save and no -no-snapshot-save:\n%s", l)
+	}
+	if err := e.a.SetFreshStart("d1", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.Start(ctx, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.Stop(ctx, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	if l := logOf(); strings.Contains(l, save) || !strings.Contains(l, "-no-snapshot-save") {
+		t.Fatalf("fresh device: want -no-snapshot-save and no save:\n%s", l)
+	}
+	// The scrub path saves even a fresh device, and a failed save there is an error.
+	if _, err := e.a.start(ctx, "d1", true); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(e.state, "savefail"), nil, 0o644)
+	o, err := e.a.stop(ctx, "d1", true)
+	if err == nil || !strings.Contains(err.Error(), "not enough disk space") || o.State != adapters.StateStopped {
+		t.Fatalf("forced save failure: %+v %v", o, err)
+	}
+	if l := logOf(); !strings.Contains(l, save) || strings.Contains(l, "-no-snapshot-save") {
+		t.Fatalf("scrub: want a save and no -no-snapshot-save:\n%s", l)
+	}
+	// An ordinary stop still stops when the save fails (the device keeps its previous snapshot).
+	if err := e.a.SetFreshStart("d1", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.Start(ctx, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := e.a.Stop(ctx, "d1"); err != nil || o.State != adapters.StateStopped {
+		t.Fatalf("normal stop with a failed save: %+v %v", o, err)
+	}
+	if err := e.a.SetFreshStart("nope", true); !errors.Is(err, adapters.ErrNotFound) {
+		t.Fatalf("unknown device: %v", err)
+	}
 }

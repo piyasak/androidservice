@@ -131,9 +131,10 @@ const delInt = useAction(async (x: Integration) => {
 // Clone from snapshot
 const cloneFrom = ref<Snapshot | null>(null)
 const cloneName = ref('')
+const cloneFresh = ref(false)
 const clone = useAction(async () => {
   if (!cloneFrom.value) return
-  await api.post('/devices/clone', { snapshot_id: cloneFrom.value.id, name: cloneName.value })
+  await api.post('/devices/clone', { snapshot_id: cloneFrom.value.id, name: cloneName.value, fresh_start: cloneFresh.value })
   cloneFrom.value = null
   toast('Clone requested')
 })
@@ -205,7 +206,7 @@ const clone = useAction(async () => {
           <tr v-for="x in snapshots.data.value?.items" :key="x.id">
             <td class="font-medium">{{ x.name }}</td><td>{{ x.device_name ?? '—' }}</td><td>{{ x.engine }}</td><td><Badge :state="x.status" /></td>
             <td class="text-xs text-muted">{{ relTime(x.created_at) }}</td>
-            <td class="text-right"><Button v-if="s.can('device.manage') && x.status === 'ready'" size="sm" @click="(cloneFrom = x), (cloneName = '')">Clone…</Button></td>
+            <td class="text-right"><Button v-if="s.can('device.manage') && x.status === 'ready'" size="sm" @click="(cloneFrom = x), (cloneName = ''), (cloneFresh = false)">Clone…</Button></td>
           </tr>
         </tbody>
       </table>
@@ -324,6 +325,16 @@ const clone = useAction(async () => {
   <Modal :open="!!cloneFrom" title="Clone device from snapshot" @close="cloneFrom = null">
     <form id="clone" class="space-y-3" @submit.prevent="clone.run()">
       <div class="space-y-1"><label for="clone-name">New device name</label><input id="clone-name" v-model="cloneName" required class="w-full" /></div>
+      <label class="flex items-start gap-2 font-normal">
+        <input id="clone-fresh" v-model="cloneFresh" type="checkbox" class="mt-1" />
+        <span>
+          Fresh on every start
+          <span class="block text-sm text-muted">
+            The device starts from the snapshot every time. Anything done on it (apps' data, sign-ins, files, settings) is gone at the next
+            start, and the device never saves its memory again, which saves disk space and makes stopping it faster. Applies to real Android (avd) devices; mock devices only record the choice.
+          </span>
+        </span>
+      </label>
       <ErrorText :error="clone.error.value" />
     </form>
     <template #footer><Button @click="cloneFrom = null">Cancel</Button><Button type="submit" form="clone" variant="primary" :loading="clone.busy.value">Clone</Button></template>

@@ -362,8 +362,15 @@ func (a *Agent) execute(ctx context.Context, op contracts.Operation) (any, *adap
 	case contracts.OpRestore:
 		var p contracts.DevicePayload
 		_ = json.Unmarshal(op.Payload, &p)
-		o, err := rt.Restore(ctx, dev, p.SnapshotID)
-		return obsOf(o, err)
+		if fs, ok := rt.(adapters.FreshStarter); !ok && p.Spec.FreshStart {
+			return nil, nil, adapters.Errf(adapters.CodeInvalid, "restore", "engine %s cannot start devices fresh", rt.Engine())
+		} else if o, err := rt.Restore(ctx, dev, p.SnapshotID); err != nil || !ok {
+			return obsOf(o, err)
+		} else if err := fs.SetFreshStart(dev, p.Spec.FreshStart); err != nil {
+			return nil, nil, err
+		} else {
+			return obsOf(o, nil)
+		}
 	case contracts.OpAppInstall:
 		var p contracts.AppPayload
 		if err := json.Unmarshal(op.Payload, &p); err != nil {

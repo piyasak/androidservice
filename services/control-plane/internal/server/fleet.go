@@ -715,6 +715,8 @@ func (s *Server) cloneDevice(c *rc) error {
 		SnapshotID string            `json:"snapshot_id"`
 		Name       string            `json:"name"`
 		Labels     map[string]string `json:"labels"`
+		// FreshStart: the clone discards whatever was done on it at every start (see adapters.Spec).
+		FreshStart bool `json:"fresh_start"`
 	}
 	if err := decode(c.r, &req); err != nil {
 		return err
@@ -742,6 +744,15 @@ func (s *Server) cloneDevice(c *rc) error {
 		}
 		var sp adapters.Spec
 		_ = json.Unmarshal(spec, &sp)
+		if req.FreshStart && engine != adapters.EngineAVD && engine != adapters.EngineMock {
+			return unprocessable("fresh_start_unsupported", "engine "+engine+" cannot start devices fresh", nil)
+		}
+		// The clone's own choice, not the source device's.
+		sp.FreshStart = req.FreshStart
+		spec, err := json.Marshal(sp)
+		if err != nil {
+			return err
+		}
 		lim, err := s.limits(c.ctx, tx, c.tenantID)
 		if err != nil {
 			return err
@@ -775,7 +786,7 @@ func (s *Server) cloneDevice(c *rc) error {
 		if err != nil {
 			return err
 		}
-		return c.audit(s, tx, "device.clone", "device", devID, map[string]any{"snapshot_id": req.SnapshotID})
+		return c.audit(s, tx, "device.clone", "device", devID, map[string]any{"snapshot_id": req.SnapshotID, "fresh_start": req.FreshStart})
 	})
 	if err != nil {
 		return err

@@ -145,6 +145,14 @@ const spec = computed(() => dev.data.value?.observed_spec ?? dev.data.value?.req
         <Badge :state="dev.data.value.state" />
         <MockBadge v-if="dev.data.value.is_mock" />
         <Badge v-if="dev.data.value.quarantined" tone="danger">quarantined</Badge>
+        <Badge
+          v-if="dev.data.value.requested_spec?.fresh_start"
+          tone="info"
+          title="Starts from its snapshot every time: anything done on it is gone at the next start"
+          data-testid="fresh-start"
+        >
+          fresh on every start
+        </Badge>
         <span class="text-muted">engine {{ dev.data.value.engine }} · desired {{ dev.data.value.desired_state }} · on {{ dev.data.value.worker_name ?? '—' }}</span>
         <Badge v-if="dev.data.value.worker_status && dev.data.value.worker_status !== 'online'" :state="dev.data.value.worker_status">worker {{ dev.data.value.worker_status }}</Badge>
         <Badge v-if="dev.data.value.lease" tone="info">leased by {{ dev.data.value.lease.holder_kind }}</Badge>

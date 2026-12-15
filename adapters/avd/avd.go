@@ -57,6 +57,9 @@ type meta struct {
 	AccountsChecked bool `json:"accounts_checked"`
 	// Template is the snapshot this device was cloned or reset from.
 	Template string `json:"template,omitempty"`
+	// Fresh devices boot from their saved state every time and never save over it, so whatever is done
+	// on them is gone at the next start.
+	Fresh bool `json:"fresh,omitempty"`
 }
 
 // template is a clean copy of a stopped device, independent of the device it was taken from.
@@ -697,6 +700,32 @@ func (a *Adapter) List(ctx context.Context) ([]adapters.Observed, error) {
 // Start boots the emulator headless (snapshot quick boot when one exists) and waits for Android to finish
 // booting.
 func (a *Adapter) Start(ctx context.Context, id string) (adapters.Observed, error) {
+	return a.start(ctx, id, false)
+}
+
+// SetFreshStart turns "fresh on every start" on or off for a device. It applies from the next start.
+func (a *Adapter) SetFreshStart(id string, on bool) error {
+	if err := adapters.ValidID("fresh_start", id); err != nil {
+		return err
+	}
+	m, err := a.readMeta(id)
+	if err != nil {
+		return err
+	}
+	if m.Fresh == on {
+		return nil
+	}
+	m.Fresh = on
+	if err := a.writeMeta(m); err != nil {
+		return adapters.Errf(adapters.CodeInternal, "fresh_start", "metadata: %v", err)
+	}
+	return nil
+}
+
+// start boots the device. A fresh device is started with -no-snapshot-save, so its quick-boot snapshot (and
+// with it the disk state it points at) stays as it was, unless save is set (the scrub after a clone or reset
+// must keep its result).
+func (a *Adapter) start(ctx context.Context, id string, save bool) (adapters.Observed, error) {
 	o, err := a.Inspect(ctx, id)
 	if err != nil || o.State == adapters.StateRunning {
 		return o, err
@@ -707,6 +736,9 @@ func (a *Adapter) Start(ctx context.Context, id string) (adapters.Observed, erro
 		a.waitGone(ctx, m.Port, 90*time.Second)
 		args := []string{"-avd", avdName(id), "-port", strconv.Itoa(m.Port), "-no-window", "-no-audio", "-no-boot-anim",
 			"-gpu", a.o.GPU, "-no-metrics"}
+		if m.Fresh && !save {
+			args = append(args, "-no-snapshot-save")
+		}
 		p, err := a.runner().Start("emulator", filepath.Join(a.devDir(id), "emulator.log"), args...)
 		if err != nil {
 			return o, adapters.Errf(adapters.CodeUnavailable, "start", "%v", err)
@@ -744,19 +776,30 @@ func (a *Adapter) inspectOr(ctx context.Context, id string, err error) (adapters
 	return o, err
 }
 
-// Stop shuts the emulator down through its console (which saves the quick-boot snapshot), and kills it if it
-// does not exit in time.
+// Stop saves the device's quick-boot snapshot (not for a fresh device), shuts the emulator down through its
+// console, and kills it if it does not exit in time.
 func (a *Adapter) Stop(ctx context.Context, id string) (adapters.Observed, error) {
+	return a.stop(ctx, id, false)
+}
+
+// stop: forceSave saves even a fresh device (the scrub after a clone or reset), and makes a failed save an
+// error. The emulator's own save on exit is not enough: it is skipped without an error when the emulator ran
+// only a few seconds ("Not saving state: emulator ran for just N ms"), which a snapshot start makes common.
+func (a *Adapter) stop(ctx context.Context, id string, forceSave bool) (adapters.Observed, error) {
 	m, err := a.readMeta(id)
 	if err != nil {
 		return adapters.Observed{}, err
 	}
 	p := a.running(id)
+	var saveErr error
 	if a.online(ctx, m.Port) {
 		// Record signed-in accounts while Android is still up: a device with accounts cannot be a template.
 		if n, err := a.accounts(ctx, m.Port); err == nil {
 			m.Accounts, m.AccountsChecked = n, true
 			_ = a.writeMeta(m)
+		}
+		if !m.Fresh || forceSave {
+			saveErr = a.saveSnapshot(ctx, m.Port)
 		}
 		_, _ = a.runner().Run(ctx, "adb", "-s", serial(m.Port), "emu", "kill")
 	}
@@ -772,7 +815,25 @@ func (a *Adapter) Stop(ctx context.Context, id string) (adapters.Observed, error
 		}
 	}
 	a.waitGone(ctx, m.Port, 90*time.Second)
+	if saveErr != nil && forceSave {
+		return a.inspectOr(ctx, id, adapters.Errf(adapters.CodeUnavailable, "stop", "save snapshot: %v", saveErr))
+	}
 	return a.Inspect(ctx, id)
+}
+
+// saveSnapshot saves the running emulator's state as its quick-boot snapshot. The console answers "OK", or
+// "KO: <reason>".
+func (a *Adapter) saveSnapshot(ctx context.Context, port int) error {
+	sctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	res, err := a.runner().Run(sctx, "adb", "-s", serial(port), "emu", "avd", "snapshot", "save", "default_boot")
+	if err != nil {
+		return err
+	}
+	if out := strings.TrimSpace(string(res.Stdout)); strings.Contains(out, "KO") {
+		return fmt.Errorf("%s", out)
+	}
+	return nil
 }
 
 // Delete stops the device and removes its AVD and metadata.
@@ -1002,13 +1063,13 @@ func (a *Adapter) Restore(ctx context.Context, id, snapID string) (adapters.Obse
 // scrub boots a fresh copy once and clears the data of every user-installed app, then stops it (which also
 // records its account count). Without this, app sign-ins in the template would be copied to every clone.
 func (a *Adapter) scrub(ctx context.Context, id string) error {
-	if _, err := a.Start(ctx, id); err != nil {
+	if _, err := a.start(ctx, id, true); err != nil {
 		return err
 	}
 	m, _ := a.readMeta(id)
 	res, err := a.runner().Run(ctx, "adb", "-s", serial(m.Port), "shell", "pm", "list", "packages", "-3")
 	if err != nil {
-		_, _ = a.Stop(ctx, id)
+		_, _ = a.stop(ctx, id, true)
 		return adapters.Errf(adapters.CodeUnavailable, "restore", "list apps: %v", err)
 	}
 	for _, line := range strings.Split(string(res.Stdout), "\n") {
@@ -1017,11 +1078,11 @@ func (a *Adapter) scrub(ctx context.Context, id string) error {
 			continue
 		}
 		if _, err := a.runner().Run(ctx, "adb", "-s", serial(m.Port), "shell", "pm", "clear", pkg); err != nil {
-			_, _ = a.Stop(ctx, id)
+			_, _ = a.stop(ctx, id, true)
 			return adapters.Errf(adapters.CodeUnavailable, "restore", "clear %s: %v", pkg, err)
 		}
 	}
-	_, err = a.Stop(ctx, id)
+	_, err = a.stop(ctx, id, true)
 	return err
 }
 

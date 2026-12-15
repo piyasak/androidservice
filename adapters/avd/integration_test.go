@@ -168,3 +168,137 @@ func TestAccelHostReport(t *testing.T) {
 	c := a.Probe(context.Background())
 	t.Logf("RESULT probe supported=%v android=%v reasons=%v", c.Supported, c.AndroidVers, c.Reasons)
 }
+
+// TestAVDIntegrationFreshStart checks "fresh on every start" on a real emulator: a file written on a fresh
+// clone is gone after a stop and start, and the clone's files do not grow from one start to the next.
+func TestAVDIntegrationFreshStart(t *testing.T) {
+	if os.Getenv("AVD_INTEGRATION") != "1" {
+		t.Skip("set AVD_INTEGRATION=1 to boot a real emulator")
+	}
+	a := New(Options{DataDir: t.TempDir(), GPU: os.Getenv("AVD_GPU")})
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
+	defer cancel()
+	c := a.Probe(ctx)
+	if !c.Supported {
+		t.Fatalf("probe: %v", c.Reasons)
+	}
+	sp := adapters.Spec{CPUCores: 4, RAMMB: 4096, DiskGB: 8, Width: 1080, Height: 1920, DPI: 480, ABI: c.ABIs[0],
+		AndroidVersion: c.AndroidVers[len(c.AndroidVers)-1]}
+	const gold, clone = "g0000000-0000-0000-0000-000000000011", "c0000000-0000-0000-0000-000000000012"
+	defer func() {
+		for _, id := range []string{gold, clone} {
+			if err := a.Delete(context.Background(), id); err != nil {
+				t.Errorf("delete %s: %v", id, err)
+			}
+		}
+		_ = a.DeleteTemplate("tplfresh")
+	}()
+	step := func(name string, fn func() error) {
+		t0 := time.Now()
+		if err := fn(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		t.Logf("%s: %s", name, time.Since(t0).Round(100*time.Millisecond))
+	}
+	sh := func(args ...string) (string, error) {
+		m, _ := a.readMeta(clone)
+		res, err := a.runner().Run(ctx, "adb", append([]string{"-s", serial(m.Port), "shell"}, args...)...)
+		return strings.TrimSpace(string(res.Stdout)), err
+	}
+	step("create gold", func() error { _, err := a.Create(ctx, gold, sp); return err })
+	step("gold cold boot", func() error { _, err := a.Start(ctx, gold); return err })
+	step("gold stop", func() error { _, err := a.Stop(ctx, gold); return err })
+	step("snapshot gold -> template", func() error { return a.Snapshot(ctx, gold, "tplfresh") })
+	step("clone (copy + scrub boot + stop)", func() error { _, err := a.Restore(ctx, clone, "tplfresh"); return err })
+	if err := a.SetFreshStart(clone, true); err != nil {
+		t.Fatal(err)
+	}
+	avdDir := filepath.Join(a.avdHome(), avdName(clone)+".avd")
+	sizes := func() string {
+		var total int64
+		var parts []string
+		_ = filepath.Walk(avdDir, func(p string, fi os.FileInfo, err error) error {
+			if err == nil && !fi.IsDir() {
+				total += fi.Size()
+				if fi.Size() > 50<<20 {
+					rel, _ := filepath.Rel(avdDir, p)
+					parts = append(parts, fmt.Sprintf("%s=%dMB", rel, fi.Size()>>20))
+				}
+			}
+			return nil
+		})
+		sort.Strings(parts)
+		return fmt.Sprintf("total %d MB (%s)", total>>20, strings.Join(parts, " "))
+	}
+	t.Logf("clone files after scrub: %s; free %d MB", sizes(), freeMB(t, a.o.DataDir))
+	for i := 1; i <= 3; i++ {
+		step(fmt.Sprintf("fresh start %d", i), func() error { _, err := a.Start(ctx, clone); return err })
+		if out, _ := sh("ls", "/sdcard/Download/"); strings.Contains(out, "df-marker") {
+			t.Fatalf("start %d: marker from the previous run is still there: %q", i, out)
+		}
+		// Change the disk (a file, 200 MB of data) and a setting, then check none of it survives.
+		if _, err := sh("echo", "x", ">", "/sdcard/Download/df-marker"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sh("dd", "if=/dev/zero", "of=/sdcard/Download/df-big", "bs=1048576", "count=200"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sh("settings", "put", "system", "screen_off_timeout", "1234567"); err != nil {
+			t.Fatal(err)
+		}
+		if out, _ := sh("ls", "/sdcard/Download/"); !strings.Contains(out, "df-marker") {
+			t.Fatalf("marker was not written: %q", out)
+		}
+		step(fmt.Sprintf("fresh stop %d", i), func() error { _, err := a.Stop(ctx, clone); return err })
+		t.Logf("clone files after run %d: %s; free %d MB", i, sizes(), freeMB(t, a.o.DataDir))
+	}
+	step("fresh start (check)", func() error { _, err := a.Start(ctx, clone); return err })
+	if out, _ := sh("ls", "/sdcard/Download/"); strings.Contains(out, "df-marker") || strings.Contains(out, "df-big") {
+		t.Fatalf("files survived a fresh start: %q", out)
+	}
+	if out, _ := sh("settings", "get", "system", "screen_off_timeout"); out == "1234567" {
+		t.Fatal("setting survived a fresh start")
+	}
+	step("fresh stop (check)", func() error { _, err := a.Stop(ctx, clone); return err })
+	// Turning it off makes the device keep its changes again.
+	if err := a.SetFreshStart(clone, false); err != nil {
+		t.Fatal(err)
+	}
+	step("normal start", func() error { _, err := a.Start(ctx, clone); return err })
+	if _, err := sh("echo", "x", ">", "/sdcard/Download/df-keep"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := sh("ls", "/sdcard/Download/"); err != nil || !strings.Contains(out, "df-keep") {
+		t.Fatalf("df-keep not written: %q %v", out, err)
+	}
+	step("normal stop (saves)", func() error { _, err := a.Stop(ctx, clone); return err })
+	if b, err := os.ReadFile(filepath.Join(a.devDir(clone), "emulator.log")); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.Contains(strings.ToLower(l), "snapshot") || strings.Contains(strings.ToLower(l), "save") {
+				t.Logf("normal-run emulator.log: %s", l)
+			}
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(avdDir, "config.ini")); err == nil {
+		t.Logf("config.ini fastboot/snapshot lines: %v", grepLines(string(b), "fastboot", "snapshot"))
+	}
+	step("normal start again", func() error { _, err := a.Start(ctx, clone); return err })
+	if out, _ := sh("ls", "/sdcard/Download/"); !strings.Contains(out, "df-keep") {
+		t.Fatalf("with fresh start off, the file should have been kept: %q", out)
+	}
+	step("normal stop", func() error { _, err := a.Stop(ctx, clone); return err })
+	t.Logf("clone files at the end: %s", sizes())
+}
+
+func grepLines(s string, subs ...string) []string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		for _, x := range subs {
+			if strings.Contains(strings.ToLower(l), x) {
+				out = append(out, l)
+				break
+			}
+		}
+	}
+	return out
+}

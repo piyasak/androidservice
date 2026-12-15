@@ -126,6 +126,9 @@ type Spec struct {
 	ABI            string `json:"abi"`
 	AndroidVersion string `json:"android_version"`
 	ImageRef       string `json:"image_ref"`
+	// FreshStart makes a device cloned from a snapshot boot from its saved state every time and discard
+	// whatever was done on it at the next start. Only engines implementing FreshStarter honour it.
+	FreshStart bool `json:"fresh_start,omitempty"`
 	// Labels carry adapter options (e.g. mock failure injection). Never used to fake hardware identity.
 	Labels map[string]string `json:"labels,omitempty"`
 }
@@ -284,6 +287,11 @@ type Runtime interface {
 	Stream(ctx context.Context, id string, fps int, out chan<- Frame) error
 	Snapshot(ctx context.Context, id, snapshotID string) error
 	Restore(ctx context.Context, id, snapshotID string) (Observed, error)
+}
+
+// FreshStarter is implemented by adapters that can run a device in "fresh on every start" mode.
+type FreshStarter interface {
+	SetFreshStart(id string, on bool) error
 }
 
 var (

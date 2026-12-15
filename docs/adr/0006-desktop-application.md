@@ -343,5 +343,17 @@ Each desktop CI runner reports the acceleration check in its job summary.
 Not yet: a run on the owner's Windows PC (setup screen, live frames, per-device resources, capacity),
 copy-on-write clones on Windows (ReFS/Dev Drive block cloning), Windows disk measurement.
 
+### Storage: "fresh on every start" clones (2026-12-15)
+Each real device costs about 4–7 GB, mostly its quick-boot memory snapshot (about the size of its RAM) and its
+data disk. A clone made with `fresh_start` runs with `-no-snapshot-save`: it always starts from the state it
+was cloned (or reset) to, never rewrites its snapshot, and its data disk stops growing after the first session.
+The memory snapshot is only shared with the template where the file system copies on write (APFS today).
+Measured on the owner's Mac: changes are discarded, starts 3.1–5.2 s, stops 1.7–2.5 s, about 0.35 GB of free
+disk used over three sessions. The flag is stored in the device's `requested_spec` and applied by the worker
+after the restore (`adapters.FreshStarter`); the mock engine only records it. Stop now saves explicitly through
+the console, because the emulator skips its own save on exit after a short run. Not yet: switching an existing
+device to or from fresh mode (it is set when cloning), and a smaller system image (ATD, about 0.7–0.8 GB instead
+of 1.8 GB) for apps that do not need Google services.
+
 ### Phases 3–5
 Not started.
