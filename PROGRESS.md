@@ -113,6 +113,15 @@ quitting. A failed save fails a clone or reset. An ordinary stop still stops. Un
 7.4 s, reset 13.2 s). Full Go suite passes; `make web-test` 33/33; the clone option and the device badge checked
 in the real UI with Playwright against a local stack (mock engine).
 
+First-run usability (2026-12-15): the desktop app's first run was captured screen by screen from a fresh data
+folder and an empty SDK folder (33 screens, 10 findings). The two most serious are fixed. (1) Create device
+preselected the real-Android image even when Android was not set up, so the first Create failed with a
+placement error; it now preselects an image a worker can run, disables and labels the others, and links to
+Android setup. (2) The desktop Overview showed server cards (Workers, Plan usage with a dead Details link); it
+now shows a Get started list that ticks itself off. Checked in the real UI against the desktop core: with no SDK
+the default Create made a running MOCK device with no error; with the owner's SDK, real Android stayed the
+default. `make web-test` 37/37 (4 new); Playwright e2e 7/7 against a local server stack.
+
 ## Desktop app, ADR 0006 phase 1 (2026-12-10)
 Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
 results say nothing about Android Emulator performance.

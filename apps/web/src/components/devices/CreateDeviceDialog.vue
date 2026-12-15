@@ -1,17 +1,22 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { api } from '@/api/client'
-import type { Device, Image, Profile } from '@/api/types'
+import type { Device, Image, Profile, Worker } from '@/api/types'
 import { parseLabels } from '@/lib/format'
+import { availability, canRun, defaultImage, type Availability } from '@/lib/availability'
+import { useSession } from '@/stores/session'
 import Modal from '@/components/ui/Modal.vue'
 import Button from '@/components/ui/Button.vue'
 import Field from '@/components/ui/Field.vue'
 import ErrorText from '@/components/ui/ErrorText.vue'
 
 const props = defineProps<{ open: boolean }>()
+const s = useSession()
 const emit = defineEmits<{ close: []; created: [Device] }>()
 const profiles = ref<Profile[]>([])
 const images = ref<Image[]>([])
+// What the workers can run right now (null: unknown, then nothing is ruled out).
+const avail = ref<Availability | null>(null)
 const name = ref('')
 const profileId = ref('')
 const imageId = ref('')
@@ -28,9 +33,14 @@ watch(
     error.value = null
     idemKey = crypto.randomUUID?.() ?? String(Date.now())
     try {
-      const [p, i] = await Promise.all([api.get<{ items: Profile[] }>('/profiles'), api.get<{ items: Image[] }>('/images')])
+      const [p, i, w] = await Promise.all([
+        api.get<{ items: Profile[] }>('/profiles'),
+        api.get<{ items: Image[] }>('/images'),
+        api.get<{ items: Worker[] }>('/workers').catch(() => null),
+      ])
       profiles.value = p.items
       images.value = i.items
+      avail.value = w ? availability(w.items) : null
       profileId.value ||= p.items[0]?.id ?? ''
       pickCompatibleImage()
     } catch (e) {
@@ -39,14 +49,21 @@ watch(
   },
 )
 
-// Keep the selected image compatible with the profile's ABI (prefer the mock engine for demos).
+// Keep the selected image compatible with the profile's ABI and runnable now (real Android once it is set
+// up, the simulated engine until then).
 function pickCompatibleImage() {
   const abi = profiles.value.find((p) => p.id === profileId.value)?.abi
   const current = images.value.find((i) => i.id === imageId.value)
-  if (current && current.approved && current.abi === abi) return
-  const candidates = images.value.filter((i) => i.approved && i.abi === abi)
-  imageId.value = (candidates.find((i) => i.engine !== 'mock') ?? candidates[0])?.id ?? images.value.find((i) => i.approved)?.id ?? ''
+  if (current && current.approved && current.abi === abi && canRun(current, avail.value)) return
+  imageId.value = defaultImage(images.value, abi, avail.value)?.id ?? images.value.find((i) => i.approved && canRun(i, avail.value))?.id ?? ''
 }
+function unavailable(i: Image): string {
+  if (!i.approved) return ' — not approved'
+  if (canRun(i, avail.value)) return ''
+  return s.localMode ? ' — not set up on this computer' : ' — no online worker can run it'
+}
+// Real Android is in the catalog but this computer cannot run it yet.
+const realNotSetUp = computed(() => s.localMode && images.value.some((i) => i.engine === 'avd' && i.approved && !canRun(i, avail.value)))
 watch(profileId, () => pickCompatibleImage())
 
 const selectedImage = computed(() => images.value.find((i) => i.id === imageId.value))
@@ -91,11 +108,13 @@ async function submit() {
       </Field>
       <Field label="Android image" for="dev-image" hint="Only approved images can be used. Approve images in Catalog.">
         <select id="dev-image" v-model="imageId" class="w-full" required>
-          <option v-for="i in images" :key="i.id" :value="i.id" :disabled="!i.approved">
-            {{ i.name }} ({{ i.engine }}, {{ i.abi }}){{ i.approved ? '' : ' — not approved' }}
-          </option>
+          <option v-for="i in images" :key="i.id" :value="i.id" :disabled="!!unavailable(i)">{{ i.name }} ({{ i.engine }}, {{ i.abi }}){{ unavailable(i) }}</option>
         </select>
       </Field>
+      <p v-if="realNotSetUp" class="rounded-md bg-surface px-3 py-2 text-xs" data-testid="real-not-set-up">
+        Real Android is not set up on this computer yet, so only simulated (MOCK) devices can be created.
+        <RouterLink to="/setup/android" class="font-medium text-brand underline">Set up real Android</RouterLink>
+      </p>
       <p v-if="abiMismatch" class="text-xs text-warn">Profile and image ABIs differ; placement will reject this combination.</p>
       <p v-if="selectedImage?.engine === 'mock'" class="text-xs text-muted">This image uses the <b>mock</b> engine: the device is simulated and labelled MOCK.</p>
       <Field label="Labels" for="dev-labels" hint="Comma separated key=value, used to target runs (e.g. pool=qa).">
