@@ -94,6 +94,25 @@ clone (42.3 s, plain copy) and reset (44.4 s) with clone starts of 2.4–2.5 s. 
 fixed with tests (stop waited for the launcher instead of the VM; deleting while Windows still held a file; a
 flaky UI dump right after boot, also seen on the Mac). Not yet run on the owner's Windows PC.
 
+Fresh on every start (2026-12-15): a clone can be made "fresh on every start" (clone dialog option; API
+`fresh_start` on `POST /devices/clone`, kept across reset). It starts from its snapshot every time with
+`-no-snapshot-save`, so whatever was done on it is gone at the next start and its snapshot is never rewritten.
+Real emulator on the owner's Mac (`AVD_INTEGRATION=1 go test -run TestAVDIntegrationFreshStart ./adapters/avd`,
+3 of 3 runs PASS, about 70 s each): a file, a 200 MB file and a changed setting were all gone after each restart;
+fresh starts 3.1–5.2 s, fresh stops 1.7–2.5 s (a normal stop, which saves, 4.1–5.1 s). Disk: the clone's
+`userdata-qemu.img.qcow2` grew about 0.3 GB in the first fresh run (the 200 MB written plus Android's own
+writes), then by 0–24 MB in runs 2 and 3; free disk fell by about 0.35 GB over three runs (two of the three
+test runs; the third read −70 MB, which is noise from other activity on the Mac). The ~3.9 GB memory snapshot is
+not rewritten.
+**Bug found and fixed on the way:** the emulator silently skips its save on exit when it ran only a few seconds
+(`Not saving state: emulator ran for just N ms`), which a 3 s snapshot start makes common. Before the fix, 3 of
+4 short normal sessions lost their changes, and one clone's clean-up boot (which clears app data so sign-ins
+are not copied) was not saved. Stop now saves through the console (`avd snapshot save default_boot`) before
+quitting. A failed save fails a clone or reset. An ordinary stop still stops. Unit test
+`TestFreshStartAndExplicitSave`; the existing real-emulator tests still pass (snapshot starts 3.1–4.1 s; clone
+7.4 s, reset 13.2 s). Full Go suite passes; `make web-test` 33/33; the clone option and the device badge checked
+in the real UI with Playwright against a local stack (mock engine).
+
 ## Desktop app, ADR 0006 phase 1 (2026-12-10)
 Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
 results say nothing about Android Emulator performance.
