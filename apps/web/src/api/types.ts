@@ -27,6 +27,23 @@ export interface DeviceSpec {
   android_version?: string
   /** Clone discards whatever was done on it at every start. */
   fresh_start?: boolean
+  /** Peripherals from the template (absent: the engine's defaults). */
+  hardware?: Peripherals | null
+}
+
+/** The rest of a hardware template: what the device has and how its screen behaves. Never an identity. */
+export interface Peripherals {
+  camera_back: 'none' | 'emulated'
+  camera_front: 'none' | 'emulated'
+  sensors: string[]
+  gps: boolean
+  battery: boolean
+  audio: boolean
+  keyboard: boolean
+  orientation: 'portrait' | 'landscape'
+  navigation: 'gestures' | 'buttons'
+  cutout: 'none' | 'notch' | 'punch_hole' | 'tall'
+  refresh_hz: number
 }
 
 export interface Device {
@@ -134,6 +151,8 @@ export interface Profile {
   is_default?: boolean
   /** Devices made from this template (they keep their own copy of its hardware). */
   device_count?: number
+  /** Cameras, sensors and screen behaviour; null: each engine's defaults. */
+  hardware?: Peripherals | null
 }
 
 /** A built-in class of device, described by its hardware only (no make, model or identity). */
@@ -148,6 +167,7 @@ export interface HardwarePreset {
   width: number
   height: number
   dpi: number
+  peripherals: Peripherals
 }
 
 export interface Image {

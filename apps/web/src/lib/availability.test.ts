@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Image } from '@/api/types'
-import { availability, canRun, defaultImage, fitByEngine, notEnforced, profileFit } from './availability'
+import { availability, canRun, defaultImage, fitByEngine, notEnforced, peripheralsNotApplied, profileFit } from './availability'
 
 const img = (name: string, engine: string, abi: string, approved = true): Image =>
   ({ id: name, name, engine, abi, approved, source_ref: '', android_version: '15', license_note: null }) as Image
@@ -95,5 +95,15 @@ describe('profileFit', () => {
     expect(notEnforced('redroid', 'arm64-v8a', mac)).toEqual(['disk'])
     expect(notEnforced('avd', 'arm64-v8a', mac)).toEqual([])
     expect(notEnforced('avd', 'arm64-v8a', null)).toEqual([])
+  })
+
+  it('lists the peripherals each engine leaves out', () => {
+    const out = peripheralsNotApplied('arm64-v8a', mac)
+    expect(out.map((x) => x.engine)).toEqual(['avd', 'mock', 'redroid'])
+    // These fixtures predate peripherals, so every engine reports none of them as honoured.
+    expect(out[0].missing).toContain('cameras')
+    const redroid = [{ status: 'online', draining: false, capabilities: [{ engine: 'redroid', supported: true, reasons: null, abis: ['x86_64'], details: { honors: ['cpu', 'ram', 'display', 'refresh', 'orientation', 'navigation'] } }] }]
+    expect(peripheralsNotApplied('x86_64', redroid)).toEqual([{ engine: 'redroid', missing: ['cameras', 'sensors', 'gps', 'battery', 'audio', 'keyboard', 'cutout'] }])
+    expect(peripheralsNotApplied('x86_64', null)).toEqual([])
   })
 })

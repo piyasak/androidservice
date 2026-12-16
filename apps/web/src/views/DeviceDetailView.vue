@@ -119,6 +119,11 @@ const decide = useAction(async (index: number, decision: 'approve' | 'reject') =
 })
 
 const spec = computed(() => dev.data.value?.observed_spec ?? dev.data.value?.requested_spec ?? null)
+// Peripherals come from the template (the request); engines do not report them back.
+const peripherals = computed(() => dev.data.value?.requested_spec?.hardware ?? null)
+const onOff = (v: boolean) => (v ? 'yes' : 'no')
+const cameraText = (p: { camera_back: string; camera_front: string }) =>
+  [p.camera_back !== 'none' && 'back', p.camera_front !== 'none' && 'front'].filter(Boolean).join(' + ') || 'none'
 </script>
 
 <template>
@@ -176,6 +181,12 @@ const spec = computed(() => dev.data.value?.observed_spec ?? dev.data.value?.req
             <dt class="text-muted">Screen</dt><dd>{{ spec.width }}×{{ spec.height }} @ {{ spec.dpi }} dpi</dd>
             <dt class="text-muted">ABI</dt><dd>{{ spec.abi }}</dd>
             <dt class="text-muted">Android</dt><dd>{{ spec.android_version }}</dd>
+            <template v-if="peripherals">
+              <dt class="text-muted">Cameras</dt><dd>{{ cameraText(peripherals) }}</dd>
+              <dt class="text-muted">Sensors</dt><dd>{{ peripherals.sensors.length ? peripherals.sensors.join(', ') : 'none' }}</dd>
+              <dt class="text-muted">GPS · battery · audio</dt><dd>{{ onOff(peripherals.gps) }} · {{ onOff(peripherals.battery) }} · {{ onOff(peripherals.audio) }}</dd>
+              <dt class="text-muted">Screen behaviour</dt><dd>{{ peripherals.orientation }}, {{ peripherals.navigation === 'buttons' ? '3-button' : 'gesture' }} nav, {{ peripherals.cutout.replace('_', ' ') }} cutout, {{ peripherals.refresh_hz }} Hz</dd>
+            </template>
             <dt class="text-muted">Restarts (window)</dt><dd>{{ dev.data.value.restart_count }}</dd>
             <dt class="text-muted">Used secrets</dt><dd>{{ dev.data.value.secrets_used ? 'yes (cannot be a snapshot template)' : 'no' }}</dd>
             <dt class="text-muted">Created</dt><dd>{{ dateTime(dev.data.value.created_at) }}</dd>
