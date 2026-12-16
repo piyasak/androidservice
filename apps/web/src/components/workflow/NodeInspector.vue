@@ -35,7 +35,7 @@ function setRetry(patch: Partial<NonNullable<GraphNode['retry']>>) {
   emit('change', { ...props.node, retry: next.max_attempts > 1 ? next : undefined })
 }
 function inputType(p: ParamSpec) {
-  return p.kind === 'int' ? 'number' : 'text'
+  return p.kind === 'int' || p.kind === 'number' ? 'number' : 'text'
 }
 </script>
 
@@ -96,11 +96,12 @@ function inputType(p: ParamSpec) {
           :min="p.min"
           :max="p.max || undefined"
           :maxlength="p.max_len"
+          :step="p.kind === 'number' ? 'any' : undefined"
           :value="params[p.name] ?? ''"
-          @change="setParam(p.name, p.kind === 'int' ? Number(($event.target as HTMLInputElement).value) : ($event.target as HTMLInputElement).value)"
+          @change="setParam(p.name, p.kind === 'int' || p.kind === 'number' ? Number(($event.target as HTMLInputElement).value) : ($event.target as HTMLInputElement).value)"
         />
         <p v-if="p.allow_template" class="text-[11px] text-muted">Supports <span class="font-mono" v-text="'{{inputs.name}}'" /></p>
-        <p v-if="p.kind === 'int' && (p.min || p.max)" class="text-[11px] text-muted">{{ p.min ?? 0 }} – {{ p.max }}</p>
+        <p v-if="(p.kind === 'int' || p.kind === 'number') && (p.min || p.max)" class="text-[11px] text-muted">{{ p.min ?? 0 }} – {{ p.max }}</p>
       </div>
       <div v-if="!spec?.trigger" class="space-y-2 border-t border-line pt-3">
         <div class="text-xs font-medium">Reliability</div>
