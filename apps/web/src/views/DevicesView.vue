@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { api, qs } from '@/api/client'
 import type { Device, Page } from '@/api/types'
 import { useSession } from '@/stores/session'
+import { androidSetup, setupSkipped, skipSetup } from '@/api/desktop'
 import { useResource } from '@/composables/useResource'
 import { onTenantEvent } from '@/composables/events'
 import { toast } from '@/composables/toast'
@@ -24,6 +25,18 @@ const search = ref('')
 const cursor = ref<string | null>(null)
 const cursors = ref<string[]>([])
 const showCreate = ref(false)
+// Desktop: after the first launch, a missing Android SDK is a banner here rather than a full-page prompt.
+const showSetupBanner = ref(false)
+if (s.localMode && !setupSkipped()) {
+  androidSetup
+    .status()
+    .then((st) => (showSetupBanner.value = st.state === 'needs_setup' || st.state === 'unavailable'))
+    .catch(() => {}) // no banner when the check fails: it is only a reminder
+}
+function hideSetupBanner() {
+  skipSetup()
+  showSetupBanner.value = false
+}
 // An empty list means "nothing yet" unless a filter is narrowing it.
 const filtered = computed(() => !!(state.value || label.value || search.value))
 function clearFilters() {
@@ -98,6 +111,12 @@ function created(d: Device) {
   <PageHeader title="Devices" description="Android devices across your workers. Mock devices are simulated.">
     <Button v-if="s.can('device.manage')" variant="primary" @click="showCreate = true">Create device</Button>
   </PageHeader>
+
+  <div v-if="showSetupBanner" class="mb-3 flex flex-wrap items-center gap-3 rounded-md border border-line bg-surface px-3 py-2 text-sm" data-testid="setup-banner">
+    <span class="flex-1">Real Android is not set up on this computer yet, so new devices are simulated.</span>
+    <RouterLink to="/setup/android" class="font-medium text-brand hover:underline">Set up real Android</RouterLink>
+    <button class="text-muted hover:text-fg" @click="hideSetupBanner">Not now</button>
+  </div>
 
   <form class="mb-3 flex flex-wrap items-end gap-2" @submit.prevent="applyFilters">
     <div class="space-y-1">
