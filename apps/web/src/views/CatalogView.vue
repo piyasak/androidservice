@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { api } from '@/api/client'
-import type { App, HardwarePreset, Image, Integration, Profile, SecretRef } from '@/api/types'
-import { samePeripherals } from '@/lib/availability'
+import type { App, HardwarePreset, Image, Integration, Profile, SecretRef, Worker } from '@/api/types'
+import { availability, canRun, samePeripherals } from '@/lib/availability'
 import { useSession } from '@/stores/session'
 import { useAction, useResource } from '@/composables/useResource'
 import { toast } from '@/composables/toast'
@@ -40,6 +40,9 @@ const tabs = [
 const profiles = useResource(() => api.get<{ items: Profile[] }>('/profiles'))
 const presets = useResource(() => api.get<{ items: HardwarePreset[] }>('/hardware-presets'))
 const images = useResource(() => api.get<{ items: Image[] }>('/images'))
+// Whether each image can run on this computer (or the online workers) right now; null while unknown.
+const workersList = useResource(() => api.get<{ items: Worker[] }>('/workers'))
+const avail = computed(() => (workersList.data.value ? availability(workersList.data.value.items) : null))
 const apps = useResource(() => api.get<{ items: App[] }>('/apps'))
 const secrets = useResource(() => api.get<{ items: SecretRef[] }>('/secrets'))
 const integrations = useResource(() => api.get<{ items: Integration[] }>('/integrations'))
@@ -203,12 +206,20 @@ const clone = useAction(async () => {
     <template #actions><Button v-if="s.can('catalog.manage')" size="sm" variant="primary" @click="showImage = true">Register image</Button></template>
     <StateView :loading="images.loading.value" :error="images.error.value" :empty="!images.data.value?.items.length" @retry="images.reload()">
       <table>
-        <thead><tr><th>Name</th><th>Engine</th><th>ABI</th><th>Android</th><th>Source</th><th>Status</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Engine</th><th>ABI</th><th>Android</th><th>Source</th><th>Licence review</th><th>{{ s.localMode ? 'On this computer' : 'On workers' }}</th><th></th></tr></thead>
         <tbody>
           <tr v-for="i in images.data.value?.items" :key="i.id">
             <td class="font-medium">{{ i.name }}</td><td>{{ i.engine }}</td><td>{{ i.abi }}</td><td>{{ i.android_version }}</td>
             <td class="max-w-64 truncate font-mono text-xs" :title="i.source_ref">{{ i.source_ref }}</td>
             <td><Badge :tone="i.approved ? 'ok' : 'warn'">{{ i.approved ? 'approved' : 'pending review' }}</Badge></td>
+            <td data-testid="image-runs-here">
+              <Badge v-if="!avail" tone="info">checking…</Badge>
+              <Badge v-else-if="canRun(i, avail)" tone="ok">ready</Badge>
+              <span v-else class="text-xs text-muted">
+                {{ i.engine === 'avd' ? 'not installed' : 'not available' }}
+                <RouterLink v-if="i.engine === 'avd' && s.localMode" to="/setup/android" class="ml-1 text-brand hover:underline">Set up</RouterLink>
+              </span>
+            </td>
             <td class="text-right">
               <Button v-if="s.can('catalog.manage') && !i.approved" size="sm" @click="(approveTarget = i), (licenseReviewed = false)">Approve…</Button>
             </td>
@@ -218,7 +229,7 @@ const clone = useAction(async () => {
     </StateView>
   </Card>
 
-  <Card v-else-if="tab === 'apps'" title="Apps" subtitle="Only approved APKs can be installed. The worker verifies SHA-256 before installing.">
+  <Card v-else-if="tab === 'apps'" title="Apps" subtitle="Only approved apps can be installed. Each install is checked against the exact file that was approved.">
     <template #actions><Button v-if="s.can('catalog.manage')" size="sm" variant="primary" @click="showUpload = true">Upload APK</Button></template>
     <StateView :loading="apps.loading.value" :error="apps.error.value" :empty="!apps.data.value?.items.length" @retry="apps.reload()">
       <table>

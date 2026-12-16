@@ -240,7 +240,7 @@ const cameraText = (p: { camera_back: string; camera_front: string }) =>
       <LiveScreen v-else-if="tab === 'live'" :device="dev.data.value" />
 
       <div v-else-if="tab === 'apps'" class="space-y-4">
-        <Card v-if="s.can('device.operate')" title="Install an approved app" subtitle="Only approved apps from the catalog, verified by SHA-256 on the worker.">
+        <Card v-if="s.can('device.operate')" title="Install an approved app" subtitle="Apps approved in the catalog. The device gets exactly the file that was approved.">
           <form class="flex flex-wrap gap-2" @submit.prevent="install.run()">
             <label for="install-app" class="sr-only">App</label>
             <select id="install-app" v-model="installId" required class="min-w-64">
