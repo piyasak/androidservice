@@ -233,7 +233,9 @@ func (a *Adapter) Start(ctx context.Context, id string) (adapters.Observed, erro
 }
 
 // The template's peripherals are kept next to (not inside) the device's /data directory.
-func (a *Adapter) hardwarePath(id string) string { return filepath.Join(a.o.DataDir, id+".hardware.json") }
+func (a *Adapter) hardwarePath(id string) string {
+	return filepath.Join(a.o.DataDir, id+".hardware.json")
+}
 
 func (a *Adapter) writeHardware(id string, hw *adapters.Peripherals) error {
 	if hw == nil {
