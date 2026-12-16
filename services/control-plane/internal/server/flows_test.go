@@ -834,4 +834,13 @@ func TestTemplatePeripherals(t *testing.T) {
 	if c["hardware"] != nil {
 		t.Fatalf("custom template got peripherals: %v", c["hardware"])
 	}
+	// engine_defaults drops a preset's peripherals on create, clears them on edit, and cannot go with hardware.
+	nd := e.req(201, admin, "POST", "/api/v1/profiles", map[string]any{"name": "flag-plain", "preset": "phone-flagship", "abi": "x86_64", "engine_defaults": true})
+	if nd["hardware"] != nil {
+		t.Fatalf("engine_defaults create kept peripherals: %v", nd["hardware"])
+	}
+	if got := e.req(200, admin, "PATCH", "/api/v1/profiles/"+id, map[string]any{"engine_defaults": true}); got["hardware"] != nil {
+		t.Fatalf("engine_defaults patch kept peripherals: %v", got["hardware"])
+	}
+	e.req(422, admin, "PATCH", "/api/v1/profiles/"+id, map[string]any{"engine_defaults": true, "hardware": good})
 }

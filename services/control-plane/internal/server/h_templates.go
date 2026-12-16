@@ -21,6 +21,8 @@ type profilePatch struct {
 	ABI      *string `json:"abi"`
 	// Hardware replaces the template's peripherals as a whole.
 	Hardware *adapters.Peripherals `json:"hardware"`
+	// EngineDefaults clears the peripherals (each engine's defaults are used).
+	EngineDefaults bool `json:"engine_defaults"`
 }
 
 func (s *Server) updateProfile(c *rc) error {
@@ -52,8 +54,13 @@ func (s *Server) updateProfile(c *rc) error {
 		if in.ABI != nil {
 			p.ABI = *in.ABI
 		}
+		if in.Hardware != nil && in.EngineDefaults {
+			return unprocessable("invalid_profile", "profile rejected", []string{"hardware and engine_defaults cannot both be set"})
+		}
 		if in.Hardware != nil {
 			p.Hardware = in.Hardware
+		} else if in.EngineDefaults {
+			p.Hardware = nil
 		}
 		set(&p.CPUCores, in.CPUCores)
 		set(&p.RAMMB, in.RAMMB)

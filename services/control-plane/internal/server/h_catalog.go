@@ -43,6 +43,8 @@ type profileReq struct {
 	// Hardware is the rest of the template (cameras, sensors, screen behaviour); nil with a preset takes the
 	// preset's, nil without one leaves each engine's defaults.
 	Hardware *adapters.Peripherals `json:"hardware"`
+	// EngineDefaults asks for no peripherals at all (each engine's defaults), even with a preset.
+	EngineDefaults bool `json:"engine_defaults"`
 }
 
 // applyPreset fills the hardware fields the request left out from its preset.
@@ -65,7 +67,7 @@ func (p *profileReq) applyPreset() error {
 	fill(&p.Width, hp.Width)
 	fill(&p.Height, hp.Height)
 	fill(&p.DPI, hp.DPI)
-	if p.Hardware == nil {
+	if p.Hardware == nil && !p.EngineDefaults {
 		hw := hp.Peripherals
 		p.Hardware = &hw
 	}
@@ -97,6 +99,9 @@ func (p profileReq) validate() error {
 		errs = append(errs, "abi must be x86_64 or arm64-v8a")
 	}
 	if p.Hardware != nil {
+		if p.EngineDefaults {
+			errs = append(errs, "hardware and engine_defaults cannot both be set")
+		}
 		errs = append(errs, p.Hardware.Validate()...)
 	}
 	if len(errs) > 0 {
