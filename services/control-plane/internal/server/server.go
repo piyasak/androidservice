@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -90,6 +91,9 @@ func New(cfg *config.Config, db *dbx.DB, b bus.Bus) (*Server, error) {
 
 // Start launches background loops (outbox relay, reconciler, scheduler, job wake-ups).
 func (s *Server) Start(ctx context.Context) error {
+	if err := s.backfillPresetPeripherals(ctx); err != nil {
+		return fmt.Errorf("preset peripherals: %w", err)
+	}
 	ctx, s.stop = context.WithCancel(ctx)
 	unsub, err := s.bus.SubscribeDurable(ctx, "df.jobs.>", func(b []byte) {
 		var m struct {

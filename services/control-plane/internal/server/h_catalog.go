@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/url"
@@ -39,6 +40,9 @@ type profileReq struct {
 	AndroidVersion string `json:"android_version"`
 	// Preset, if set, names a built-in hardware preset; hardware fields left out (zero) take its values.
 	Preset string `json:"preset"`
+	// Hardware is the rest of the template (cameras, sensors, screen behaviour); nil with a preset takes the
+	// preset's, nil without one leaves each engine's defaults.
+	Hardware *adapters.Peripherals `json:"hardware"`
 }
 
 // applyPreset fills the hardware fields the request left out from its preset.
@@ -61,6 +65,10 @@ func (p *profileReq) applyPreset() error {
 	fill(&p.Width, hp.Width)
 	fill(&p.Height, hp.Height)
 	fill(&p.DPI, hp.DPI)
+	if p.Hardware == nil {
+		hw := hp.Peripherals
+		p.Hardware = &hw
+	}
 	return nil
 }
 
@@ -87,6 +95,9 @@ func (p profileReq) validate() error {
 	}
 	if p.ABI != "x86_64" && p.ABI != "arm64-v8a" {
 		errs = append(errs, "abi must be x86_64 or arm64-v8a")
+	}
+	if p.Hardware != nil {
+		errs = append(errs, p.Hardware.Validate()...)
 	}
 	if len(errs) > 0 {
 		return unprocessable("invalid_profile", "profile rejected", errs)
@@ -121,8 +132,8 @@ func (s *Server) createProfile(c *rc) error {
 	}
 	return c.tx(s, func(tx pgx.Tx) error {
 		var id string
-		err := tx.QueryRow(c.ctx, `INSERT INTO device_profiles(tenant_id,name,cpu_cores,ram_mb,disk_gb,width,height,dpi,abi,android_version,preset)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id::text`, c.tenantID, p.Name, p.CPUCores, p.RAMMB, p.DiskGB, p.Width, p.Height, p.DPI, p.ABI, p.AndroidVersion, p.Preset).Scan(&id)
+		err := tx.QueryRow(c.ctx, `INSERT INTO device_profiles(tenant_id,name,cpu_cores,ram_mb,disk_gb,width,height,dpi,abi,android_version,preset,hardware)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id::text`, c.tenantID, p.Name, p.CPUCores, p.RAMMB, p.DiskGB, p.Width, p.Height, p.DPI, p.ABI, p.AndroidVersion, p.Preset, hwJSON(p.Hardware)).Scan(&id)
 		if err != nil {
 			return err
 		}
@@ -508,4 +519,13 @@ func (s *Server) deleteSecret(c *rc) error {
 		c.w.WriteHeader(204)
 		return nil
 	})
+}
+
+// hwJSON is a template's peripherals for the hardware column (NULL for the engines' defaults).
+func hwJSON(hw *adapters.Peripherals) []byte {
+	if hw == nil {
+		return nil
+	}
+	b, _ := json.Marshal(hw)
+	return b
 }

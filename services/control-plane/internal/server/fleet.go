@@ -179,9 +179,9 @@ func specFrom(ctx context.Context, tx pgx.Tx, tenantID, profileID, imageID strin
 	var engine, imgABI string
 	var approved bool
 	// The image decides the Android version: the device runs whatever the image contains.
-	err := tx.QueryRow(ctx, `SELECT p.cpu_cores, p.ram_mb, p.disk_gb, p.width, p.height, p.dpi, p.abi, i.android_version, i.source_ref, i.engine, i.abi, i.approved
+	err := tx.QueryRow(ctx, `SELECT p.cpu_cores, p.ram_mb, p.disk_gb, p.width, p.height, p.dpi, p.abi, p.hardware, i.android_version, i.source_ref, i.engine, i.abi, i.approved
 		FROM device_profiles p, android_images i WHERE p.id=$1 AND i.id=$2 AND p.tenant_id=$3 AND i.tenant_id=$3`,
-		profileID, imageID, tenantID).Scan(&spec.CPUCores, &spec.RAMMB, &spec.DiskGB, &spec.Width, &spec.Height, &spec.DPI, &spec.ABI, &spec.AndroidVersion, &spec.ImageRef, &engine, &imgABI, &approved)
+		profileID, imageID, tenantID).Scan(&spec.CPUCores, &spec.RAMMB, &spec.DiskGB, &spec.Width, &spec.Height, &spec.DPI, &spec.ABI, &spec.Hardware, &spec.AndroidVersion, &spec.ImageRef, &engine, &imgABI, &approved)
 	if err != nil {
 		return spec, "", false, badRequest("profile or image not found")
 	}

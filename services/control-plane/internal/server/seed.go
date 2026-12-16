@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -252,9 +253,10 @@ func ensurePresetProfiles(ctx context.Context, tx pgx.Tx, tid, abi string) error
 		return nil
 	}
 	for _, p := range adapters.HardwarePresets {
-		if _, err := tx.Exec(ctx, `INSERT INTO device_profiles(tenant_id,name,cpu_cores,ram_mb,disk_gb,width,height,dpi,abi,android_version,preset)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'15',$2) ON CONFLICT (tenant_id,name) DO NOTHING`,
-			tid, p.ID, p.CPUCores, p.RAMMB, p.DiskGB, p.Width, p.Height, p.DPI, abi); err != nil {
+		hw, _ := json.Marshal(p.Peripherals)
+		if _, err := tx.Exec(ctx, `INSERT INTO device_profiles(tenant_id,name,cpu_cores,ram_mb,disk_gb,width,height,dpi,abi,android_version,preset,hardware)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'15',$2,$10) ON CONFLICT (tenant_id,name) DO NOTHING`,
+			tid, p.ID, p.CPUCores, p.RAMMB, p.DiskGB, p.Width, p.Height, p.DPI, abi, hw); err != nil {
 			return err
 		}
 	}
@@ -268,3 +270,17 @@ func ensurePresetProfiles(ctx context.Context, tx pgx.Tx, tid, abi string) error
 
 // DefaultPreset is the built-in template new devices start from until the owner picks another.
 const DefaultPreset = "phone-mid"
+
+// backfillPresetPeripherals gives templates made from a built-in preset before templates had peripherals the
+// preset's peripherals. Idempotent: only templates with none are changed.
+func (s *Server) backfillPresetPeripherals(ctx context.Context) error {
+	return s.db.System(ctx, func(tx pgx.Tx) error {
+		for _, p := range adapters.HardwarePresets {
+			hw, _ := json.Marshal(p.Peripherals)
+			if _, err := tx.Exec(ctx, `UPDATE device_profiles SET hardware=$2 WHERE preset=$1 AND hardware IS NULL`, p.ID, hw); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
