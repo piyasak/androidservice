@@ -24,6 +24,19 @@ const search = ref('')
 const cursor = ref<string | null>(null)
 const cursors = ref<string[]>([])
 const showCreate = ref(false)
+// An empty list means "nothing yet" unless a filter is narrowing it.
+const filtered = computed(() => !!(state.value || label.value || search.value))
+function clearFilters() {
+  state.value = ''
+  label.value = ''
+  search.value = ''
+  void list.reload()
+}
+const emptyHint = computed(() => {
+  if (filtered.value) return 'Try other filters, or clear them to see every device.'
+  if (!s.can('device.manage')) return 'Ask an admin to create devices.'
+  return s.localMode ? 'A device is a virtual Android phone or tablet on this computer.' : 'Create a device. It is placed on an online worker.'
+})
 const selected = ref<Set<string>>(new Set())
 const busy = ref(false)
 
@@ -116,10 +129,14 @@ function created(d: Device) {
       :loading="list.loading.value"
       :error="list.error.value"
       :empty="!devices.length"
-      empty-text="No devices match"
-      :empty-hint="s.can('device.manage') ? 'Create a device, or enroll a worker first if none is online.' : 'Ask an admin to create devices.'"
+      :empty-text="filtered ? 'No devices match these filters' : 'No devices yet'"
+      :empty-hint="emptyHint"
       @retry="list.reload()"
     >
+      <template #empty-action>
+        <Button v-if="filtered" size="sm" @click="clearFilters">Clear filters</Button>
+        <Button v-else-if="s.can('device.manage')" variant="primary" @click="showCreate = true">Create device</Button>
+      </template>
       <table>
         <thead>
           <tr>

@@ -87,7 +87,8 @@ const stepsLeft = computed(() => steps.value.filter((x) => !x.done).length)
       <div class="rounded-lg border border-line bg-panel p-4">
         <div class="text-xs text-muted">{{ s.localMode ? 'Typical device start (7d)' : 'Device start latency (7d)' }}</div>
         <div class="mt-1 text-2xl font-semibold">{{ sec(summary.data.value.start_latency.p50_s) }}</div>
-        <div v-if="s.localMode" class="mt-1 text-xs text-muted">
+        <div v-if="!summary.data.value.start_latency.samples" class="mt-1 text-xs text-muted" data-testid="no-starts">No device has started yet</div>
+        <div v-else-if="s.localMode" class="mt-1 text-xs text-muted">
           slowest {{ sec(summary.data.value.start_latency.p95_s) }} · {{ summary.data.value.start_latency.samples }}
           {{ summary.data.value.start_latency.samples === 1 ? 'start' : 'starts' }}
         </div>
