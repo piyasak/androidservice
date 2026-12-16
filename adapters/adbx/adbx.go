@@ -265,3 +265,50 @@ func Devices(ctx context.Context, r *execx.Runner) (map[string]string, error) {
 }
 
 var _ = fmt.Sprintf
+
+// Display-cutout emulation overlays shipped with Android, by template cutout kind.
+var cutoutOverlays = map[string]string{
+	"notch":      "com.android.internal.display.cutout.emulation.corner",
+	"punch_hole": "com.android.internal.display.cutout.emulation.hole",
+	"tall":       "com.android.internal.display.cutout.emulation.tall",
+}
+
+// SetNavigation selects gesture or 3-button system navigation through Android's navigation-bar overlays.
+func (a *ADB) SetNavigation(ctx context.Context, mode string) error {
+	pkg := map[string]string{"gestures": "com.android.internal.systemui.navbar.gestural", "buttons": "com.android.internal.systemui.navbar.threebutton"}[mode]
+	if pkg == "" {
+		return adapters.Errf(adapters.CodeInvalid, "navigation", "unknown navigation mode")
+	}
+	_, err := a.run(ctx, "shell", "cmd", "overlay", "enable-exclusive", "--category", pkg)
+	return err
+}
+
+// SetCutout turns on the display-cutout emulation for a kind, or turns every one off for "none".
+func (a *ADB) SetCutout(ctx context.Context, kind string) error {
+	if kind == "none" {
+		for _, pkg := range cutoutOverlays {
+			// An overlay that is absent or already off is not an error.
+			_, _ = a.run(ctx, "shell", "cmd", "overlay", "disable", pkg)
+		}
+		return nil
+	}
+	pkg := cutoutOverlays[kind]
+	if pkg == "" {
+		return adapters.Errf(adapters.CodeInvalid, "cutout", "unknown cutout kind")
+	}
+	_, err := a.run(ctx, "shell", "cmd", "overlay", "enable-exclusive", "--category", pkg)
+	return err
+}
+
+// SetRotation locks the screen in portrait or landscape (turns auto-rotate off).
+func (a *ADB) SetRotation(ctx context.Context, orientation string) error {
+	rot := map[string]string{"portrait": "0", "landscape": "1"}[orientation]
+	if rot == "" {
+		return adapters.Errf(adapters.CodeInvalid, "rotation", "orientation must be portrait or landscape")
+	}
+	if _, err := a.run(ctx, "shell", "settings", "put", "system", "accelerometer_rotation", "0"); err != nil {
+		return err
+	}
+	_, err := a.run(ctx, "shell", "settings", "put", "system", "user_rotation", rot)
+	return err
+}

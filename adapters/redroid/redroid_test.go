@@ -211,3 +211,48 @@ func TestRedroidAppliesHardwarePresets(t *testing.T) {
 		t.Fatal("redroid must not claim to enforce disk size: /data is a host directory")
 	}
 }
+
+// Refresh rate is a boot argument; orientation and navigation are set over adb after boot; a device without
+// peripherals gets none of them.
+func TestRedroidAppliesPeripherals(t *testing.T) {
+	ctx := context.Background()
+	a, logf, _ := setup(t)
+	tab, _ := adapters.PresetByID("tablet-10")
+	s := spec
+	hw := tab.Peripherals
+	hw.RefreshHz = 90
+	s.Hardware = &hw
+	if _, err := a.Create(ctx, "dev1", s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Start(ctx, "dev1"); err != nil {
+		t.Fatal(err)
+	}
+	log, _ := os.ReadFile(logf)
+	for _, want := range []string{"androidboot.redroid_fps=90", "settings put system accelerometer_rotation 0", "settings put system user_rotation 1",
+		"overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural"} {
+		if !strings.Contains(string(log), want) {
+			t.Errorf("log lacks %q:\n%s", want, log)
+		}
+	}
+	if err := a.Delete(ctx, "dev1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(a.hardwarePath("dev1")); !os.IsNotExist(err) {
+		t.Fatalf("hardware file left behind: %v", err)
+	}
+	b, l2, _ := setup(t)
+	if _, err := b.Create(ctx, "dev2", spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Start(ctx, "dev2"); err != nil {
+		t.Fatal(err)
+	}
+	if log, _ := os.ReadFile(l2); strings.Contains(string(log), "redroid_fps") || strings.Contains(string(log), "overlay") || strings.Contains(string(log), "user_rotation") {
+		t.Fatalf("a device without peripherals got screen settings:\n%s", log)
+	}
+	c := New(Options{GOOS: "linux"}).Probe(ctx)
+	if got := hw.Unhonored(c); !slices.Equal(got, []string{"cameras", "sensors", "gps", "battery", "audio", "keyboard", "cutout"}) {
+		t.Fatalf("redroid unhonored peripherals: %v", got)
+	}
+}

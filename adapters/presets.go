@@ -23,6 +23,8 @@ type HardwarePreset struct {
 	Width       int    `json:"width"`
 	Height      int    `json:"height"`
 	DPI         int    `json:"dpi"`
+	// Peripherals typical of the class.
+	Peripherals Peripherals `json:"peripherals"`
 }
 
 // HardwarePresets are the built-in classes. Screen sizes and densities are common values for each class;
@@ -31,16 +33,28 @@ type HardwarePreset struct {
 var HardwarePresets = []HardwarePreset{
 	{ID: "phone-entry", Name: "Phone — entry level", FormFactor: "phone",
 		Description: "Budget phone: 720×1600 screen (about 6.5\"), 2 GB RAM. Finds slow screens and memory pressure.",
-		CPUCores:    2, RAMMB: 2048, DiskGB: 8, Width: 720, Height: 1600, DPI: 280},
+		CPUCores:    2, RAMMB: 2048, DiskGB: 8, Width: 720, Height: 1600, DPI: 280,
+		Peripherals: phone([]string{"accelerometer", "proximity", "light"}, "notch", 60)},
 	{ID: "phone-mid", Name: "Phone — mid range", FormFactor: "phone",
 		Description: "The most common shape: 1080×2400 screen (about 6.4\"), 4 GB RAM.",
-		CPUCores:    4, RAMMB: 4096, DiskGB: 16, Width: 1080, Height: 2400, DPI: 420},
+		CPUCores:    4, RAMMB: 4096, DiskGB: 16, Width: 1080, Height: 2400, DPI: 420,
+		Peripherals: phone([]string{"accelerometer", "gyroscope", "proximity", "magnetometer", "light"}, "punch_hole", 90)},
 	{ID: "phone-flagship", Name: "Phone — flagship", FormFactor: "phone",
 		Description: "High-end phone: 1440×3120 screen (about 6.7\"), 8 GB RAM. Checks layouts at high density.",
-		CPUCores:    6, RAMMB: 8192, DiskGB: 16, Width: 1440, Height: 3120, DPI: 560},
+		CPUCores:    6, RAMMB: 8192, DiskGB: 16, Width: 1440, Height: 3120, DPI: 560,
+		Peripherals: phone([]string{"accelerometer", "gyroscope", "proximity", "magnetometer", "light", "pressure"}, "punch_hole", 120)},
 	{ID: "tablet-10", Name: "Tablet — 10 inch", FormFactor: "tablet",
 		Description: "10\" tablet: 1200×1920 screen, 4 GB RAM. Checks large-screen layouts.",
-		CPUCores:    4, RAMMB: 4096, DiskGB: 16, Width: 1200, Height: 1920, DPI: 240},
+		CPUCores:    4, RAMMB: 4096, DiskGB: 16, Width: 1200, Height: 1920, DPI: 240,
+		// Many tablets are Wi-Fi only (no GPS) and have no proximity sensor; they are mostly used sideways.
+		Peripherals: Peripherals{CameraBack: "emulated", CameraFront: "emulated", Sensors: []string{"accelerometer", "gyroscope", "magnetometer", "light"},
+			Battery: true, Audio: true, Orientation: "landscape", Navigation: "gestures", Cutout: "none", RefreshHz: 60}},
+}
+
+// phone is the usual phone hardware: both cameras, GPS, battery, audio, gesture navigation, portrait.
+func phone(sensors []string, cutout string, hz int) Peripherals {
+	return Peripherals{CameraBack: "emulated", CameraFront: "emulated", Sensors: sensors, GPS: true, Battery: true, Audio: true,
+		Orientation: "portrait", Navigation: "gestures", Cutout: cutout, RefreshHz: hz}
 }
 
 // PresetByID returns the built-in preset with that id.

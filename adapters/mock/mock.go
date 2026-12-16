@@ -104,7 +104,7 @@ func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 		Snapshot: true, StreamJPEG: true, WebRTC: false, UITree: true, ImageMatch: false,
 		AndroidVers: []string{"12", "13", "14", "15"},
 		// Simulated: the values are recorded and reported, which is what a mock device can offer.
-		Honors: []string{adapters.HWCPU, adapters.HWRAM, adapters.HWDisk, adapters.HWDisplay},
+		Honors: append([]string{adapters.HWCPU, adapters.HWRAM, adapters.HWDisk, adapters.HWDisplay}, adapters.PeripheralDimensions()...),
 	}
 }
 

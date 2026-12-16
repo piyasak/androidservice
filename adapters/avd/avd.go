@@ -236,7 +236,9 @@ func (a *Adapter) installedImages() []string {
 func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 	c := adapters.Capabilities{Engine: adapters.EngineAVD, ABIs: a.abis(), MaxCPU: runtime.NumCPU(), MaxRAMMB: 8192,
 		MaxWidth: 2160, MaxHeight: 3840, Snapshot: true, StreamJPEG: true, UITree: true,
-		Honors: []string{adapters.HWCPU, adapters.HWRAM, adapters.HWDisk, adapters.HWDisplay}}
+		Honors: []string{adapters.HWCPU, adapters.HWRAM, adapters.HWDisk, adapters.HWDisplay, adapters.HWCameras, adapters.HWSensors,
+			adapters.HWGPS, adapters.HWBattery, adapters.HWAudio, adapters.HWKeyboard, adapters.HWOrientation, adapters.HWNavigation,
+			adapters.HWCutout, adapters.HWRefresh}}
 	var reasons []string
 	switch a.o.GOOS {
 	case "darwin":
@@ -513,11 +515,42 @@ func (a *Adapter) writeAVD(id, img string, s adapters.Spec) error {
 	if s.DiskGB > 0 {
 		cfg["disk.dataPartition.size"] = strconv.Itoa(s.DiskGB) + "G"
 	}
+	if hw := s.Hardware; hw != nil {
+		// Every value here is one of the enumerations Peripherals.Validate accepts, or a yes/no.
+		yn := func(b bool) string {
+			if b {
+				return "yes"
+			}
+			return "no"
+		}
+		cfg["hw.camera.back"], cfg["hw.camera.front"] = hw.CameraBack, hw.CameraFront
+		cfg["hw.gps"], cfg["hw.battery"], cfg["hw.keyboard"] = yn(hw.GPS), yn(hw.Battery), yn(hw.Keyboard)
+		cfg["hw.audioInput"], cfg["hw.audioOutput"] = yn(hw.Audio), yn(hw.Audio)
+		cfg["hw.initialOrientation"] = hw.Orientation
+		cfg["hw.lcd.vsync"] = strconv.Itoa(hw.RefreshHz)
+		for sensor, keys := range avdSensorKeys {
+			for _, k := range keys {
+				cfg[k] = yn(hw.HasSensor(sensor))
+			}
+		}
+	}
 	if err := writeINI(filepath.Join(dir, "config.ini"), cfg); err != nil {
 		return err
 	}
 	return writeINI(filepath.Join(a.avdHome(), avdName(id)+".ini"),
 		map[string]string{"avd.ini.encoding": "UTF-8", "path": dir, "target": "android-" + api})
+}
+
+// avdSensorKeys maps template sensors to the emulator's hardware properties.
+var avdSensorKeys = map[string][]string{
+	"accelerometer": {"hw.accelerometer", "hw.sensors.orientation"},
+	"gyroscope":     {"hw.gyroscope"},
+	"proximity":     {"hw.sensors.proximity"},
+	"magnetometer":  {"hw.sensors.magnetic_field"},
+	"light":         {"hw.sensors.light"},
+	"pressure":      {"hw.sensors.pressure"},
+	"humidity":      {"hw.sensors.humidity"},
+	"temperature":   {"hw.sensors.temperature"},
 }
 
 // renameAVD writes the <AVD home>/df-<id>.ini pointer for a copied AVD and renames it inside config.ini.
@@ -762,7 +795,25 @@ func (a *Adapter) start(ctx context.Context, id string, save bool) (adapters.Obs
 		case <-time.After(time.Second):
 		}
 	}
+	if err := applyScreen(bctx, dev, m.Spec.Hardware); err != nil {
+		return a.inspectOr(ctx, id, err)
+	}
 	return a.Inspect(ctx, id)
+}
+
+// applyScreen sets what the emulator's config cannot: the navigation mode and the display cutout. Both are
+// Android overlay settings, applied at every start (a fresh device forgets them).
+func applyScreen(ctx context.Context, dev *adbx.ADB, hw *adapters.Peripherals) error {
+	if hw == nil {
+		return nil
+	}
+	if err := dev.SetNavigation(ctx, hw.Navigation); err != nil {
+		return adapters.Errf(adapters.CodeUnavailable, "start", "set navigation: %v", err)
+	}
+	if err := dev.SetCutout(ctx, hw.Cutout); err != nil {
+		return adapters.Errf(adapters.CodeUnavailable, "start", "set display cutout: %v", err)
+	}
+	return nil
 }
 
 func doneOf(p *execx.Process) <-chan struct{} {
