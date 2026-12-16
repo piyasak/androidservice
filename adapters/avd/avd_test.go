@@ -590,6 +590,20 @@ func TestAVDAppliesPeripherals(t *testing.T) {
 			t.Errorf("adb log lacks %q", want)
 		}
 	}
+	for _, want := range []string{"airplane-mode disable", "dumpsys battery reset"} {
+		if !strings.Contains(string(log), want) {
+			t.Errorf("start must clear earlier conditions, adb log lacks %q", want)
+		}
+	}
+	if err := e.a.SetConditions(ctx, "dev1", adapters.Conditions{Network: "edge", Location: &adapters.Location{Lat: 13.75, Lon: 100.5}}); err != nil {
+		t.Fatal(err)
+	}
+	log, _ = os.ReadFile(e.log)
+	for _, want := range []string{"emu network speed edge", "emu geo fix 100.500000 13.750000"} {
+		if !strings.Contains(string(log), want) {
+			t.Errorf("adb log lacks %q", want)
+		}
+	}
 	// Without peripherals (older devices) nothing is changed after boot.
 	if _, err := e.a.Create(ctx, "dev2", spec); err != nil {
 		t.Fatal(err)

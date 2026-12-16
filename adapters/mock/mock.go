@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +21,8 @@ type device struct {
 	Apps       map[string]*appState `json:"apps"`
 	Foreground string               `json:"foreground"`
 	Starts     int                  `json:"starts"`
+	// Conditions are the runtime conditions set since the device last started (simulated: only recorded).
+	Conditions adapters.Conditions `json:"conditions"`
 }
 
 func (d *device) sortedApps() []string {
@@ -104,7 +107,8 @@ func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 		Snapshot: true, StreamJPEG: true, WebRTC: false, UITree: true, ImageMatch: false,
 		AndroidVers: []string{"12", "13", "14", "15"},
 		// Simulated: the values are recorded and reported, which is what a mock device can offer.
-		Honors: append([]string{adapters.HWCPU, adapters.HWRAM, adapters.HWDisk, adapters.HWDisplay}, adapters.PeripheralDimensions()...),
+		Honors:     append([]string{adapters.HWCPU, adapters.HWRAM, adapters.HWDisk, adapters.HWDisplay}, adapters.PeripheralDimensions()...),
+		Conditions: []string{adapters.CondNetwork, adapters.CondBattery, adapters.CondLocation, adapters.CondOrientation},
 	}
 }
 
@@ -202,8 +206,35 @@ func (a *Adapter) Stop(ctx context.Context, id string) (adapters.Observed, error
 	}
 	d.State = adapters.StateStopped
 	d.Foreground = LauncherPackage
+	d.Conditions = adapters.Conditions{}
 	a.persist()
 	return obs(d), nil
+}
+
+// SetConditions records a change to a running device's conditions.
+func (a *Adapter) SetConditions(ctx context.Context, id string, c adapters.Conditions) error {
+	if errs := c.Validate(); len(errs) > 0 {
+		return adapters.Errf(adapters.CodeInvalid, "conditions", "%s", strings.Join(errs, "; "))
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	d, err := a.running("conditions", id)
+	if err != nil {
+		return err
+	}
+	d.Conditions = d.Conditions.Merge(c)
+	a.persist()
+	return nil
+}
+
+// ConditionsOf returns the conditions recorded for a device (tests and the simulated UI).
+func (a *Adapter) ConditionsOf(id string) adapters.Conditions {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if d := a.devices[id]; d != nil {
+		return d.Conditions
+	}
+	return adapters.Conditions{}
 }
 
 // Delete is idempotent: deleting a missing device succeeds.

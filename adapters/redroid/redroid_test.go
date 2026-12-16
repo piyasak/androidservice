@@ -235,6 +235,19 @@ func TestRedroidAppliesPeripherals(t *testing.T) {
 			t.Errorf("log lacks %q:\n%s", want, log)
 		}
 	}
+	if !strings.Contains(string(log), "dumpsys battery reset") {
+		t.Errorf("start must clear an earlier battery override:\n%s", log)
+	}
+	// Conditions: battery and rotation work through adb; network shaping and location need an emulator console.
+	if err := a.SetConditions(ctx, "dev1", adapters.Conditions{Battery: &adapters.BatteryCondition{Level: 20, Charging: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if log, _ := os.ReadFile(logf); !strings.Contains(string(log), "dumpsys battery set level 20") {
+		t.Errorf("battery condition not applied:\n%s", log)
+	}
+	if err := a.SetConditions(ctx, "dev1", adapters.Conditions{Network: "offline"}); adapters.CodeOf(err) != adapters.CodeUnsupported {
+		t.Fatalf("redroid must refuse network conditions: %v", err)
+	}
 	if err := a.Delete(ctx, "dev1"); err != nil {
 		t.Fatal(err)
 	}

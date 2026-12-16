@@ -169,3 +169,35 @@ func TestSnapshotRestoreDropsSessionsAndPersistence(t *testing.T) {
 		t.Fatal("restored clone must start signed out")
 	}
 }
+
+func TestConditionsRecordedUntilStop(t *testing.T) {
+	ctx := context.Background()
+	a := New(Options{})
+	if _, err := a.Create(ctx, "d1", spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetConditions(ctx, "d1", adapters.Conditions{Network: "edge"}); adapters.CodeOf(err) != adapters.CodeConflict {
+		t.Fatalf("a stopped device takes no conditions: %v", err)
+	}
+	if _, err := a.Start(ctx, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetConditions(ctx, "d1", adapters.Conditions{Network: "edge"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetConditions(ctx, "d1", adapters.Conditions{Battery: &adapters.BatteryCondition{Level: 9}}); err != nil {
+		t.Fatal(err)
+	}
+	if c := a.ConditionsOf("d1"); c.Network != "edge" || c.Battery == nil || c.Battery.Level != 9 {
+		t.Fatalf("conditions: %+v", c)
+	}
+	if err := a.SetConditions(ctx, "d1", adapters.Conditions{Network: "6g"}); adapters.CodeOf(err) != adapters.CodeInvalid {
+		t.Fatalf("bad network: %v", err)
+	}
+	if _, err := a.Stop(ctx, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	if c := a.ConditionsOf("d1"); len(c.Dimensions()) != 0 {
+		t.Fatalf("stop must clear conditions: %+v", c)
+	}
+}
