@@ -199,3 +199,20 @@ func TestUnapprovedAppBlocked(t *testing.T) {
 		t.Fatalf("expected approval error, got %v", err)
 	}
 }
+
+func TestConditionStepsReachTheAdapter(t *testing.T) {
+	a, _ := setup(t)
+	g := `{"schema_version":1,"nodes":[{"id":"t","type":"trigger_manual"},
+		{"id":"n","type":"set_network","params":{"profile":"edge"}},
+		{"id":"b","type":"set_battery","params":{"level":7,"charging":true}},
+		{"id":"l","type":"set_location","params":{"lat":13.7563,"lon":100.5018}},
+		{"id":"r","type":"rotate","params":{"orientation":"landscape"}}],
+		"edges":[{"from":"t","to":"n"},{"from":"n","to":"b"},{"from":"b","to":"l"},{"from":"l","to":"r"}]}`
+	if err := newExec(t, a, g, &fakeRep{}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	c := a.ConditionsOf("dev1")
+	if c.Network != "edge" || c.Battery == nil || c.Battery.Level != 7 || !c.Battery.Charging || c.Location == nil || c.Location.Lon != 100.5018 || c.Orientation != "landscape" {
+		t.Fatalf("conditions: %+v", c)
+	}
+}

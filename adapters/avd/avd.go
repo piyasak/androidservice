@@ -241,7 +241,8 @@ func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 		// though the emulator still lists their uncalibrated variants.
 		Honors: []string{adapters.HWCPU, adapters.HWRAM, adapters.HWDisk, adapters.HWDisplay, adapters.HWCameras, adapters.HWSensors,
 			adapters.HWBattery, adapters.HWKeyboard, adapters.HWOrientation, adapters.HWNavigation,
-			adapters.HWCutout, adapters.HWRefresh}}
+			adapters.HWCutout, adapters.HWRefresh},
+		Conditions: []string{adapters.CondNetwork, adapters.CondBattery, adapters.CondLocation, adapters.CondOrientation}}
 	var reasons []string
 	switch a.o.GOOS {
 	case "darwin":
@@ -801,7 +802,20 @@ func (a *Adapter) start(ctx context.Context, id string, save bool) (adapters.Obs
 	if err := applyScreen(bctx, dev, m.Spec.Hardware); err != nil {
 		return a.inspectOr(ctx, id, err)
 	}
+	// Conditions set during an earlier run end when the device stops.
+	if err := dev.ResetConditions(bctx); err != nil {
+		return a.inspectOr(ctx, id, adapters.Errf(adapters.CodeUnavailable, "start", "reset conditions: %v", err))
+	}
 	return a.Inspect(ctx, id)
+}
+
+// SetConditions changes a running emulator's network, battery, location or rotation.
+func (a *Adapter) SetConditions(ctx context.Context, id string, c adapters.Conditions) error {
+	d, err := a.adb(ctx, "conditions", id)
+	if err != nil {
+		return err
+	}
+	return d.ApplyConditions(ctx, c, true)
 }
 
 // applyScreen sets what the emulator's config cannot: the navigation mode and the display cutout. Both are

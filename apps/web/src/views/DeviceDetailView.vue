@@ -19,6 +19,7 @@ import StateView from '@/components/ui/StateView.vue'
 import ErrorText from '@/components/ui/ErrorText.vue'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import LiveScreen from '@/components/devices/LiveScreen.vue'
+import ConditionsCard from '@/components/devices/ConditionsCard.vue'
 
 const props = defineProps<{ id: string }>()
 const s = useSession()
@@ -207,6 +208,7 @@ const cameraText = (p: { camera_back: string; camera_front: string }) =>
             <span v-if="!Object.keys(dev.data.value.labels ?? {}).length" class="text-sm text-muted">No labels</span>
           </div>
         </Card>
+        <ConditionsCard :device="dev.data.value" :can-operate="s.can('device.operate')" class="lg:col-span-2" @changed="dev.reload(true)" />
         <Card title="Recent operations" class="lg:col-span-2">
           <StateView :empty="!dev.data.value.recent_operations?.length" empty-text="No operations yet">
             <table>

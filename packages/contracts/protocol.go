@@ -23,6 +23,7 @@ const (
 	OpInspectScreen = "device.inspect_screen"
 	OpInput         = "device.input"
 	OpRunExecute    = "run.execute"
+	OpSetConditions = "device.conditions"
 )
 
 // Resources measured on the worker host (never advertised numbers).
@@ -112,6 +113,11 @@ type AppPayload struct {
 // InputPayload for synchronous control operations.
 type InputPayload struct {
 	Event adapters.InputEvent `json:"event"`
+}
+
+// ConditionsPayload changes a running device's conditions (only the fields set).
+type ConditionsPayload struct {
+	Conditions adapters.Conditions `json:"conditions"`
 }
 
 // RunPayload carries the immutable workflow version for one device.

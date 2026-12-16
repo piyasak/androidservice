@@ -76,7 +76,8 @@ func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 		// size is bounded by the host disk, not by the profile.
 		// Orientation and navigation are Android settings applied over adb after boot; refresh is the
 		// redroid_fps boot argument. Cameras, sensors, GPS and battery need hardware HALs redroid lacks.
-		Honors: []string{adapters.HWCPU, adapters.HWRAM, adapters.HWDisplay, adapters.HWRefresh, adapters.HWOrientation, adapters.HWNavigation}}
+		Honors:     []string{adapters.HWCPU, adapters.HWRAM, adapters.HWDisplay, adapters.HWRefresh, adapters.HWOrientation, adapters.HWNavigation},
+		Conditions: redroidConditions}
 	var reasons []string
 	if a.o.GOOS != "linux" {
 		reasons = append(reasons, "redroid requires a Linux host kernel")
@@ -228,9 +229,28 @@ func (a *Adapter) Start(ctx context.Context, id string) (adapters.Observed, erro
 			return o, adapters.Errf(adapters.CodeUnavailable, "start", "set navigation: %v", err)
 		}
 	}
+	// A battery override set during an earlier run ends when the device stops.
+	if err := d.SetBattery(bctx, adapters.BatteryCondition{Reset: true}); err != nil {
+		return o, adapters.Errf(adapters.CodeUnavailable, "start", "reset battery: %v", err)
+	}
 	o.State = adapters.StateRunning
 	return o, nil
 }
+
+// SetConditions changes a running container's battery or rotation. Redroid has no emulator console, so it
+// cannot shape the network or set a location.
+func (a *Adapter) SetConditions(ctx context.Context, id string, c adapters.Conditions) error {
+	if u := c.Unsupported(adapters.Capabilities{Conditions: redroidConditions}); len(u) > 0 {
+		return adapters.Unsupported(adapters.EngineRedroid, "conditions", "cannot set "+strings.Join(u, ", "))
+	}
+	d, _, err := a.adb(ctx, id)
+	if err != nil {
+		return err
+	}
+	return d.ApplyConditions(ctx, c, false)
+}
+
+var redroidConditions = []string{adapters.CondBattery, adapters.CondOrientation}
 
 // The template's peripherals are kept next to (not inside) the device's /data directory.
 func (a *Adapter) hardwarePath(id string) string {

@@ -61,6 +61,8 @@ export interface Device {
   image_name: string
   requested_spec: DeviceSpec
   observed_spec: DeviceSpec | null
+  /** Runtime conditions set since the device last started ({} when none). */
+  conditions?: DeviceConditions
   labels: Record<string, string>
   last_error: string | null
   quarantined: boolean
@@ -105,7 +107,17 @@ export interface CapabilityDetails {
   max_height?: number
   /** Hardware dimensions the engine enforces: cpu, ram, disk, display. */
   honors?: string[]
+  /** Runtime conditions the engine can set on a running device: network, battery, location, orientation. */
+  conditions?: string[]
   [key: string]: unknown
+}
+
+/** A change to (or the current state of) a running device's conditions. */
+export interface DeviceConditions {
+  network?: 'full' | 'lte' | '3g' | 'edge' | 'offline'
+  battery?: { level: number; charging: boolean; reset?: boolean }
+  location?: { lat: number; lon: number }
+  orientation?: 'portrait' | 'landscape'
 }
 
 export interface Worker {
@@ -261,7 +273,7 @@ export interface Issue {
 
 export interface ParamSpec {
   name: string
-  kind: 'string' | 'int' | 'bool' | 'selector' | 'enum'
+  kind: 'string' | 'int' | 'bool' | 'selector' | 'enum' | 'number'
   required: boolean
   min?: number
   max?: number

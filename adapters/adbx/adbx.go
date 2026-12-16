@@ -322,3 +322,113 @@ func (a *ADB) SetRotation(ctx context.Context, orientation string) error {
 	_, err := a.run(ctx, "shell", "cmd", "window", "fixed-to-user-rotation", fixed)
 	return err
 }
+
+// SetAirplane turns airplane mode on or off (the generic way to take a device offline).
+func (a *ADB) SetAirplane(ctx context.Context, on bool) error {
+	mode := "disable"
+	if on {
+		mode = "enable"
+	}
+	_, err := a.run(ctx, "shell", "cmd", "connectivity", "airplane-mode", mode)
+	return err
+}
+
+// SetBattery overrides the battery level and charging state the device reports, or hands it back (Reset).
+func (a *ADB) SetBattery(ctx context.Context, b adapters.BatteryCondition) error {
+	if b.Reset {
+		_, err := a.run(ctx, "shell", "dumpsys", "battery", "reset")
+		return err
+	}
+	if b.Level < 0 || b.Level > 100 {
+		return adapters.Errf(adapters.CodeInvalid, "battery", "level must be 0..100")
+	}
+	ac, status := "0", "3" // BatteryManager.BATTERY_STATUS_DISCHARGING
+	if b.Charging {
+		ac, status = "1", "2" // BATTERY_STATUS_CHARGING
+	}
+	for _, kv := range [][2]string{{"level", strconv.Itoa(b.Level)}, {"ac", ac}, {"usb", "0"}, {"status", status}} {
+		if _, err := a.run(ctx, "shell", "dumpsys", "battery", "set", kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Emulator console network settings by network profile: speed, then delay (Android Emulator only).
+var emuNetwork = map[string][2]string{
+	"full": {"full", "none"},
+	"lte":  {"lte", "none"},
+	"3g":   {"umts", "umts"},
+	"edge": {"edge", "edge"},
+}
+
+// EmuNetwork shapes the emulator's network to a profile ("offline" is airplane mode, see SetAirplane).
+func (a *ADB) EmuNetwork(ctx context.Context, profile string) error {
+	v, ok := emuNetwork[profile]
+	if !ok {
+		return adapters.Errf(adapters.CodeInvalid, "network", "unknown network profile")
+	}
+	if _, err := a.run(ctx, "emu", "network", "speed", v[0]); err != nil {
+		return err
+	}
+	_, err := a.run(ctx, "emu", "network", "delay", v[1])
+	return err
+}
+
+// EmuGeoFix sends a GPS fix to the emulator (the console takes longitude first).
+func (a *ADB) EmuGeoFix(ctx context.Context, l adapters.Location) error {
+	if l.Lat < -90 || l.Lat > 90 || l.Lon < -180 || l.Lon > 180 {
+		return adapters.Errf(adapters.CodeInvalid, "location", "out of range")
+	}
+	f := func(v float64) string { return strconv.FormatFloat(v, 'f', 6, 64) }
+	_, err := a.run(ctx, "emu", "geo", "fix", f(l.Lon), f(l.Lat))
+	return err
+}
+
+// ApplyConditions sets each condition in c. Network shaping and GPS fixes go through the emulator console,
+// so only an emulator (emulator true) can take them; elsewhere network accepts only "full" and "offline".
+func (a *ADB) ApplyConditions(ctx context.Context, c adapters.Conditions, emulator bool) error {
+	if errs := c.Validate(); len(errs) > 0 {
+		return adapters.Errf(adapters.CodeInvalid, "conditions", "%s", strings.Join(errs, "; "))
+	}
+	if c.Network != "" {
+		if err := a.SetAirplane(ctx, c.Network == "offline"); err != nil {
+			return err
+		}
+		switch {
+		case c.Network == "offline":
+		case emulator:
+			if err := a.EmuNetwork(ctx, c.Network); err != nil {
+				return err
+			}
+		case c.Network != "full":
+			return adapters.Unsupported("adb", "conditions", "network shaping needs the Android Emulator")
+		}
+	}
+	if c.Battery != nil {
+		if err := a.SetBattery(ctx, *c.Battery); err != nil {
+			return err
+		}
+	}
+	if c.Location != nil {
+		if !emulator {
+			return adapters.Unsupported("adb", "conditions", "setting the location needs the Android Emulator")
+		}
+		if err := a.EmuGeoFix(ctx, *c.Location); err != nil {
+			return err
+		}
+	}
+	if c.Orientation != "" {
+		return a.SetRotation(ctx, c.Orientation)
+	}
+	return nil
+}
+
+// ResetConditions undoes conditions a previous run may have left: airplane mode and the battery override
+// survive a restart (network shaping does not on an emulator, which restarts at full speed).
+func (a *ADB) ResetConditions(ctx context.Context) error {
+	if err := a.SetAirplane(ctx, false); err != nil {
+		return err
+	}
+	return a.SetBattery(ctx, adapters.BatteryCondition{Reset: true})
+}

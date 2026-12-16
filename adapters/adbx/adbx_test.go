@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/piyasak/androidservice/adapters"
 	"github.com/piyasak/androidservice/adapters/execx"
 )
 
@@ -107,5 +108,51 @@ func TestScreenBehaviourCommands(t *testing.T) {
 	}
 	if err := d.SetCutout(ctx, "tall"); err == nil {
 		t.Fatal("unknown cutout kind accepted")
+	}
+}
+
+func TestApplyConditionsCommands(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake")
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "log")
+	p := filepath.Join(dir, "adb")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\necho \"$@\" >> "+log+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := &ADB{R: &execx.Runner{Paths: map[string]string{"adb": p}, Timeout: 10 * time.Second}, Serial: "emulator-5580"}
+	ctx := context.Background()
+	apply := func(c adapters.Conditions, emulator bool) (string, error) {
+		_ = os.WriteFile(log, nil, 0o644)
+		err := d.ApplyConditions(ctx, c, emulator)
+		b, _ := os.ReadFile(log)
+		return string(b), err
+	}
+	got, err := apply(adapters.Conditions{Network: "3g", Battery: &adapters.BatteryCondition{Level: 15}, Location: &adapters.Location{Lat: 13.7563, Lon: 100.5018}, Orientation: "landscape"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"airplane-mode disable", "emu network speed umts", "emu network delay umts", "dumpsys battery set level 15",
+		"dumpsys battery set ac 0", "dumpsys battery set status 3", "emu geo fix 100.501800 13.756300", "user_rotation 1"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if got, _ := apply(adapters.Conditions{Network: "offline"}, true); !strings.Contains(got, "airplane-mode enable") || strings.Contains(got, " emu ") {
+		t.Fatalf("offline: %s", got)
+	}
+	if got, _ := apply(adapters.Conditions{Battery: &adapters.BatteryCondition{Reset: true}}, false); !strings.Contains(got, "dumpsys battery reset") {
+		t.Fatalf("reset: %s", got)
+	}
+	// Without an emulator console only full/offline network and no location.
+	if _, err := apply(adapters.Conditions{Network: "lte"}, false); adapters.CodeOf(err) != adapters.CodeUnsupported {
+		t.Fatalf("lte without emulator: %v", err)
+	}
+	if _, err := apply(adapters.Conditions{Location: &adapters.Location{}}, false); adapters.CodeOf(err) != adapters.CodeUnsupported {
+		t.Fatalf("location without emulator: %v", err)
+	}
+	if _, err := apply(adapters.Conditions{}, true); adapters.CodeOf(err) != adapters.CodeInvalid {
+		t.Fatalf("empty change: %v", err)
 	}
 }

@@ -3,6 +3,7 @@ export const nodeGroups: { name: string; types: string[] }[] = [
   { name: 'Triggers', types: ['trigger_manual', 'trigger_schedule'] },
   { name: 'Device', types: ['device_start', 'device_stop', 'open_app', 'stop_app'] },
   { name: 'Interact', types: ['tap', 'swipe', 'type_text', 'type_secret', 'key'] },
+  { name: 'Conditions', types: ['set_network', 'set_battery', 'set_location', 'rotate'] },
   { name: 'Observe', types: ['wait_for', 'assert', 'screenshot'] },
   { name: 'Control flow', types: ['condition', 'loop', 'delay', 'human_approval'] },
   { name: 'Output', types: ['http_request', 'report'] },
@@ -29,6 +30,10 @@ const titles: Record<string, string> = {
   human_approval: 'Human approval',
   http_request: 'HTTP request',
   report: 'Report',
+  set_network: 'Set network',
+  set_battery: 'Set battery',
+  set_location: 'Set location',
+  rotate: 'Rotate screen',
 }
 
 export function nodeTitle(type: string): string {
@@ -41,6 +46,7 @@ export function nodeAccent(type: string): string {
   if (['wait_for', 'assert', 'screenshot'].includes(type)) return 'border-l-sky-500'
   if (['http_request', 'report'].includes(type)) return 'border-l-violet-500'
   if (type === 'type_secret') return 'border-l-rose-500'
+  if (['set_network', 'set_battery', 'set_location', 'rotate'].includes(type)) return 'border-l-orange-500'
   return 'border-l-teal-600'
 }
 
@@ -79,6 +85,14 @@ export function nodeSummary(type: string, p: Record<string, unknown> | undefined
       return `${params.x1},${params.y1} → ${params.x2},${params.y2}`
     case 'screenshot':
       return String(params.label ?? '')
+    case 'set_network':
+      return String(params.profile ?? '')
+    case 'set_battery':
+      return `${String(params.level ?? '?')}%${params.charging ? ', charging' : ''}`
+    case 'set_location':
+      return `${String(params.lat ?? '?')}, ${String(params.lon ?? '?')}`
+    case 'rotate':
+      return String(params.orientation ?? '')
     default:
       return ''
   }

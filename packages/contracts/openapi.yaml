@@ -244,6 +244,14 @@ paths:
       parameters: [{$ref: '#/components/parameters/id'}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [action], properties: {action: {type: string, enum: [start, stop, restart, reset, clear_quarantine], description: "reset returns a device cloned from a snapshot to that snapshot (discards everything since)"}}}}}}
       responses: {'202': {$ref: '#/components/responses/Object'}, '200': {$ref: '#/components/responses/Object'}, '409': {$ref: '#/components/responses/Error'}}
+  /api/v1/devices/{id}/conditions:
+    post:
+      tags: [devices]
+      x-permission: device.operate
+      summary: "Change a running device's network, battery, location or rotation; fields left out keep their value. Conditions end when the device stops. Each engine lists what it can set in its capability's conditions"
+      parameters: [{$ref: '#/components/parameters/id'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Conditions'}}}}
+      responses: {'202': {$ref: '#/components/responses/Object'}, '409': {$ref: '#/components/responses/Error'}, '422': {$ref: '#/components/responses/Error'}}
   /api/v1/devices/{id}/sessions:
     post:
       tags: [realtime]
@@ -527,6 +535,14 @@ components:
     Object: {description: "ok", content: {application/json: {schema: {type: object}}}}
     Page: {description: "page", content: {application/json: {schema: {$ref: '#/components/schemas/Page'}}}}
   schemas:
+    Conditions:
+      type: object
+      description: "At least one field. network: full | lte | 3g | edge | offline"
+      properties:
+        network: {type: string, enum: [full, lte, 3g, edge, offline]}
+        battery: {type: object, properties: {level: {type: integer, minimum: 0, maximum: 100}, charging: {type: boolean}, reset: {type: boolean, description: "hand the battery back to the device"}}}
+        location: {type: object, required: [lat, lon], properties: {lat: {type: number, minimum: -90, maximum: 90}, lon: {type: number, minimum: -180, maximum: 180}}}
+        orientation: {type: string, enum: [portrait, landscape]}
     Peripherals:
       type: object
       description: "The rest of a hardware template. Describes capabilities only, never a device identity. Omitted or null: the engine's defaults."

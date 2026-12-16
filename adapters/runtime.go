@@ -115,6 +115,8 @@ type Capabilities struct {
 	AndroidVers []string `json:"android_versions"`
 	// Honors lists the hardware dimensions (HWCPU, HWRAM, HWDisk, HWDisplay) the engine enforces on a device.
 	Honors []string `json:"honors,omitempty"`
+	// Conditions lists the runtime conditions (CondNetwork, CondBattery, ...) the engine can set on a running device.
+	Conditions []string `json:"conditions,omitempty"`
 }
 
 // Spec is the requested virtual hardware profile. It describes capabilities, never a real hardware identity.

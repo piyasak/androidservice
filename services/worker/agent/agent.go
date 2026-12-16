@@ -401,6 +401,16 @@ func (a *Agent) execute(ctx context.Context, op contracts.Operation) (any, *adap
 		return nil, nil, rt.Input(ctx, dev, p.Event)
 	case contracts.OpRunExecute:
 		return nil, nil, a.runWorkflow(ctx, rt, op)
+	case contracts.OpSetConditions:
+		cr, ok := rt.(adapters.Conditioner)
+		if !ok {
+			return nil, nil, adapters.Unsupported(op.Engine, op.Kind, "this engine cannot change device conditions")
+		}
+		var p contracts.ConditionsPayload
+		if err := json.Unmarshal(op.Payload, &p); err != nil {
+			return nil, nil, adapters.Errf(adapters.CodeInvalid, op.Kind, "bad payload: %v", err)
+		}
+		return nil, nil, cr.SetConditions(ctx, dev, p.Conditions)
 	}
 	return nil, nil, adapters.Unsupported(op.Engine, op.Kind, "operation kind not supported by this worker version")
 }

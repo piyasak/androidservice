@@ -38,7 +38,7 @@ func (s *Server) limits(ctx context.Context, tx pgx.Tx, tenantID string) (entitl
 }
 
 const deviceCols = `d.id, d.name, d.engine, d.state, d.desired_state, d.worker_id, w.name AS worker_name, w.status AS worker_status,
-	d.profile_id, p.name AS profile_name, d.image_id, i.name AS image_name, d.requested_spec, d.observed_spec, d.labels,
+	d.profile_id, p.name AS profile_name, d.image_id, i.name AS image_name, d.requested_spec, d.observed_spec, d.conditions, d.labels,
 	d.last_error, d.quarantined, d.restart_count, d.secrets_used, d.state_changed_at, d.created_at, d.updated_at,
 	d.from_snapshot_id, (d.engine = 'mock') AS is_mock`
 
@@ -592,6 +592,52 @@ func (s *Server) appAction(c *rc) error {
 			return err
 		}
 		return c.audit(s, tx, "device.app."+c.param("action"), "device", id, map[string]any{"package": p.PackageName})
+	})
+	if err != nil {
+		return err
+	}
+	return c.json(202, map[string]any{"operation_id": opID})
+}
+
+// setDeviceConditions changes a running device's network, battery, location or rotation. The fields left out
+// keep their current value; the conditions end when the device stops.
+func (s *Server) setDeviceConditions(c *rc) error {
+	id, err := c.uuidParam("id")
+	if err != nil {
+		return err
+	}
+	var in adapters.Conditions
+	if err := decode(c.r, &in); err != nil {
+		return err
+	}
+	if errs := in.Validate(); len(errs) > 0 {
+		return unprocessable("invalid_conditions", "conditions rejected", errs)
+	}
+	var opID string
+	err = c.tx(s, func(tx pgx.Tx) error {
+		d, err := loadDevice(c.ctx, tx, c.tenantID, id)
+		if err != nil {
+			return err
+		}
+		if d.WorkerStatus != "online" {
+			return conflict("worker_offline", "the device's worker is offline")
+		}
+		if d.State != adapters.StateRunning {
+			return conflict("device_not_running", "conditions can only be set on a running device")
+		}
+		caps, err := s.capability(c.ctx, tx, d.WorkerID, d.Engine)
+		if err != nil {
+			return err
+		}
+		if u := in.Unsupported(caps); len(u) > 0 {
+			return unprocessable("condition_unsupported", "this engine cannot set: "+strings.Join(u, ", "), u)
+		}
+		opID, err = s.enqueueOp(c.ctx, tx, opSpec{TenantID: c.tenantID, Kind: contracts.OpSetConditions, WorkerID: d.WorkerID, DeviceID: id,
+			Payload: contracts.ConditionsPayload{Conditions: in}, Idempotent: true, CreatedBy: c.user.ID, Correlation: c.reqID})
+		if err != nil {
+			return err
+		}
+		return c.audit(s, tx, "device.conditions", "device", id, map[string]any{"set": in.Dimensions()})
 	})
 	if err != nil {
 		return err
