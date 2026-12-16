@@ -18,6 +18,7 @@ import Card from '@/components/ui/Card.vue'
 import StateView from '@/components/ui/StateView.vue'
 import ErrorText from '@/components/ui/ErrorText.vue'
 import ArtifactImage from '@/components/workflow/ArtifactImage.vue'
+import { stepText } from '@/lib/stepText'
 
 const props = defineProps<{ id: string }>()
 const s = useSession()
@@ -51,10 +52,7 @@ const decide = useAction(async (stepId: string, d: 'approve' | 'reject') => {
   await run.reload(true)
 })
 
-function outputText(o: Record<string, unknown> | null): string {
-  if (!o || !Object.keys(o).length) return ''
-  return JSON.stringify(o)
-}
+const hasOutput = (o: Record<string, unknown> | null) => !!o && Object.keys(o).length > 0
 </script>
 
 <template>
@@ -105,7 +103,10 @@ function outputText(o: Record<string, unknown> | null): string {
                   </div>
                 </div>
                 <p v-if="st.error" class="mt-1 text-xs text-danger">{{ st.error }}</p>
-                <p v-if="outputText(st.output)" class="mt-1 break-all font-mono text-[11px] text-muted">{{ outputText(st.output) }}</p>
+                <details v-if="hasOutput(st.output)" class="mt-1 text-xs text-muted">
+                  <summary class="cursor-pointer">{{ stepText(st.node_type, st.output) || 'Output' }}</summary>
+                  <pre class="mt-1 overflow-x-auto font-mono text-[11px]">{{ JSON.stringify(st.output, null, 2) }}</pre>
+                </details>
                 <div v-if="st.status === 'waiting_approval' && s.can('run.execute')" class="mt-2 flex gap-2">
                   <Button size="sm" variant="primary" :loading="decide.busy.value" @click="decide.run(st.id, 'approve')">Approve</Button>
                   <Button size="sm" :loading="decide.busy.value" @click="decide.run(st.id, 'reject')">Reject</Button>
