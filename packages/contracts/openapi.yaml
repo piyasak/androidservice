@@ -107,6 +107,8 @@ paths:
   /api/v1/capabilities:
     get: {tags: [workers], x-permission: read, summary: "Engines and features available across online workers", responses: {'200': {$ref: '#/components/responses/Object'}}}
 
+  /api/v1/hardware-presets:
+    get: {tags: [catalog], x-permission: read, summary: "Built-in hardware classes (entry/mid/flagship phone, tablet): physical characteristics only, no device identity", responses: {'200': {$ref: '#/components/responses/Page'}}}
   /api/v1/profiles:
     get: {tags: [catalog], x-permission: read, responses: {'200': {$ref: '#/components/responses/Page'}}}
     post:
@@ -114,7 +116,7 @@ paths:
       x-permission: catalog.manage
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, required: [name, cpu_cores, ram_mb, disk_gb, width, height, dpi, abi], properties: {name: {type: string}, cpu_cores: {type: integer}, ram_mb: {type: integer}, disk_gb: {type: integer}, width: {type: integer}, height: {type: integer}, dpi: {type: integer}, abi: {type: string, enum: [x86_64, arm64-v8a]}}}}}
+        content: {application/json: {schema: {type: object, description: "Hardware fields are required unless preset is given: then the fields left out take the preset's values.", required: [name, abi], properties: {name: {type: string}, preset: {type: string, description: "id from GET /hardware-presets"}, cpu_cores: {type: integer}, ram_mb: {type: integer}, disk_gb: {type: integer}, width: {type: integer}, height: {type: integer}, dpi: {type: integer}, abi: {type: string, enum: [x86_64, arm64-v8a]}, android_version: {type: string}}}}}
       responses: {'201': {$ref: '#/components/responses/Object'}, '422': {$ref: '#/components/responses/Error'}}
   /api/v1/profiles/{id}:
     delete: {tags: [catalog], x-permission: catalog.manage, parameters: [{$ref: '#/components/parameters/id'}], responses: {'204': {description: "deleted"}, '409': {$ref: '#/components/responses/Error'}}}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Image } from '@/api/types'
-import { availability, canRun, defaultImage } from './availability'
+import { availability, canRun, defaultImage, notEnforced, profileFit } from './availability'
 
 const img = (name: string, engine: string, abi: string, approved = true): Image =>
   ({ id: name, name, engine, abi, approved, source_ref: '', android_version: '15', license_note: null }) as Image
@@ -49,5 +49,42 @@ describe('availability', () => {
 
   it('never preselects an unapproved image', () => {
     expect(defaultImage([img('x', 'avd', 'arm64-v8a', false), mock], 'arm64-v8a', null)?.name).toBe('mock-android-14-arm64')
+  })
+})
+
+describe('profileFit', () => {
+  const shape = (cpu: number, ram: number, w: number, h: number, abi = 'arm64-v8a') => ({ cpu_cores: cpu, ram_mb: ram, width: w, height: h, abi })
+  // An Apple Silicon Mac with 4 cores: mock runs anything, avd is limited by the host.
+  const mac = [
+    {
+      status: 'online',
+      draining: false,
+      capabilities: [
+        { engine: 'mock', supported: true, reasons: null, abis: ['arm64-v8a', 'x86_64'], details: { max_cpu: 16, max_ram_mb: 16384, max_width: 2160, max_height: 3840, honors: ['cpu', 'ram', 'disk', 'display'] } },
+        { engine: 'avd', supported: true, reasons: null, abis: ['arm64-v8a'], details: { max_cpu: 4, max_ram_mb: 8192, max_width: 2160, max_height: 3840, honors: ['cpu', 'ram', 'disk', 'display'] } },
+        { engine: 'redroid', supported: true, reasons: null, abis: ['arm64-v8a'], details: { max_cpu: 4, max_ram_mb: 16384, max_width: 2160, max_height: 3840, honors: ['cpu', 'ram', 'display'] } },
+      ],
+    },
+  ]
+
+  it('accepts a profile an engine can give', () => {
+    expect(profileFit(shape(4, 4096, 1080, 2400), mac, 'avd')).toBe('')
+    expect(profileFit(shape(6, 8192, 1440, 3120), mac)).toBe('') // mock can
+  })
+
+  it('names every limit the profile exceeds', () => {
+    expect(profileFit(shape(6, 12288, 1440, 3120), mac, 'avd')).toBe('needs 6 vCPUs, at most 4, needs 12288 MB RAM, at most 8192')
+    expect(profileFit(shape(2, 2048, 2400, 4000), mac, 'avd')).toBe('screen 2400×4000 is larger than 2160×3840')
+  })
+
+  it('rejects an ABI no engine runs and is permissive when workers are unknown', () => {
+    expect(profileFit(shape(2, 2048, 720, 1600, 'x86_64'), mac, 'avd')).toBe('x86_64 not supported')
+    expect(profileFit(shape(64, 999999, 9000, 9000), null, 'avd')).toBe('')
+  })
+
+  it('reports dimensions an engine does not enforce', () => {
+    expect(notEnforced('redroid', 'arm64-v8a', mac)).toEqual(['disk'])
+    expect(notEnforced('avd', 'arm64-v8a', mac)).toEqual([])
+    expect(notEnforced('avd', 'arm64-v8a', null)).toEqual([])
   })
 })

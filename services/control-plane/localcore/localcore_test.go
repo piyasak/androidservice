@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5"
+	"github.com/piyasak/androidservice/adapters"
 
 	"github.com/piyasak/androidservice/services/control-plane/internal/server"
 )
@@ -186,8 +187,24 @@ func TestDesktopCoreEndToEnd(t *testing.T) {
 
 	// Mock device from the built-in catalog, synthetic app, demo workflow.
 	h.workerOnline()
-	profile := h.findID("/api/v1/profiles", "name", "phone-small")
-	image := h.findID("/api/v1/images", "name", "mock-android-14-x86_64")
+	// Only profiles this computer's CPU runs: the hardware presets and the real-Android phone profile.
+	hostABI := map[string]string{"amd64": "x86_64", "arm64": "arm64-v8a"}[runtime.GOARCH]
+	presets := map[string]bool{}
+	for _, p := range items(h.req(200, "GET", "/api/v1/profiles", nil)) {
+		if p["abi"] != hostABI {
+			t.Fatalf("desktop catalog offers a profile for another CPU: %v", p)
+		}
+		if p["preset"] != "" {
+			presets[p["preset"].(string)] = true
+		}
+	}
+	for _, hp := range adapters.HardwarePresets {
+		if !presets[hp.ID] {
+			t.Fatalf("hardware preset %s missing from the desktop catalog (have %v)", hp.ID, presets)
+		}
+	}
+	profile := h.findID("/api/v1/profiles", "name", "phone-mid")
+	image := h.findID("/api/v1/images", "name", "mock-android-14-"+map[string]string{"x86_64": "x86_64", "arm64-v8a": "arm64"}[hostABI])
 	// Phase 2: besides mock images, only the built-in avd entry (real Android, downloaded by the owner).
 	for _, im := range items(h.req(200, "GET", "/api/v1/images", nil)) {
 		if im["engine"] != "mock" && (im["engine"] != "avd" || im["source_ref"] != hostAVDRef()) {

@@ -235,7 +235,8 @@ func (a *Adapter) installedImages() []string {
 // Probe reports every missing prerequisite. Supported only when the host, tools and an image are present.
 func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 	c := adapters.Capabilities{Engine: adapters.EngineAVD, ABIs: a.abis(), MaxCPU: runtime.NumCPU(), MaxRAMMB: 8192,
-		MaxWidth: 2160, MaxHeight: 3840, Snapshot: true, StreamJPEG: true, UITree: true}
+		MaxWidth: 2160, MaxHeight: 3840, Snapshot: true, StreamJPEG: true, UITree: true,
+		Honors: []string{adapters.HWCPU, adapters.HWRAM, adapters.HWDisk, adapters.HWDisplay}}
 	var reasons []string
 	switch a.o.GOOS {
 	case "darwin":

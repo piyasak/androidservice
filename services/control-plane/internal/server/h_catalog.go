@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,15 +26,45 @@ func validName(n string) error {
 // ---- profiles (F03) ----
 
 type profileReq struct {
-	Name           string `json:"name"`
-	CPUCores       int    `json:"cpu_cores"`
-	RAMMB          int    `json:"ram_mb"`
-	DiskGB         int    `json:"disk_gb"`
-	Width          int    `json:"width"`
-	Height         int    `json:"height"`
-	DPI            int    `json:"dpi"`
-	ABI            string `json:"abi"`
+	Name     string `json:"name"`
+	CPUCores int    `json:"cpu_cores"`
+	RAMMB    int    `json:"ram_mb"`
+	DiskGB   int    `json:"disk_gb"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	DPI      int    `json:"dpi"`
+	ABI      string `json:"abi"`
+	// AndroidVersion is kept for older clients; a device runs the Android version of its image.
 	AndroidVersion string `json:"android_version"`
+	// Preset, if set, names a built-in hardware preset; hardware fields left out (zero) take its values.
+	Preset string `json:"preset"`
+}
+
+// applyPreset fills the hardware fields the request left out from its preset.
+func (p *profileReq) applyPreset() error {
+	if p.Preset == "" {
+		return nil
+	}
+	hp, ok := adapters.PresetByID(p.Preset)
+	if !ok {
+		return unprocessable("invalid_profile", "profile rejected", []string{"unknown preset " + strconv.Quote(p.Preset)})
+	}
+	fill := func(v *int, def int) {
+		if *v == 0 {
+			*v = def
+		}
+	}
+	fill(&p.CPUCores, hp.CPUCores)
+	fill(&p.RAMMB, hp.RAMMB)
+	fill(&p.DiskGB, hp.DiskGB)
+	fill(&p.Width, hp.Width)
+	fill(&p.Height, hp.Height)
+	fill(&p.DPI, hp.DPI)
+	return nil
+}
+
+func (s *Server) listHardwarePresets(c *rc) error {
+	return c.json(200, map[string]any{"items": adapters.HardwarePresets})
 }
 
 func (p profileReq) validate() error {
@@ -55,9 +86,6 @@ func (p profileReq) validate() error {
 	}
 	if p.ABI != "x86_64" && p.ABI != "arm64-v8a" {
 		errs = append(errs, "abi must be x86_64 or arm64-v8a")
-	}
-	if p.AndroidVersion == "" {
-		errs = append(errs, "android_version required")
 	}
 	if len(errs) > 0 {
 		return unprocessable("invalid_profile", "profile rejected", errs)
@@ -84,17 +112,20 @@ func (s *Server) createProfile(c *rc) error {
 	if err := validName(p.Name); err != nil {
 		return err
 	}
+	if err := p.applyPreset(); err != nil {
+		return err
+	}
 	if err := p.validate(); err != nil {
 		return err
 	}
 	return c.tx(s, func(tx pgx.Tx) error {
 		var id string
-		err := tx.QueryRow(c.ctx, `INSERT INTO device_profiles(tenant_id,name,cpu_cores,ram_mb,disk_gb,width,height,dpi,abi,android_version)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id::text`, c.tenantID, p.Name, p.CPUCores, p.RAMMB, p.DiskGB, p.Width, p.Height, p.DPI, p.ABI, p.AndroidVersion).Scan(&id)
+		err := tx.QueryRow(c.ctx, `INSERT INTO device_profiles(tenant_id,name,cpu_cores,ram_mb,disk_gb,width,height,dpi,abi,android_version,preset)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id::text`, c.tenantID, p.Name, p.CPUCores, p.RAMMB, p.DiskGB, p.Width, p.Height, p.DPI, p.ABI, p.AndroidVersion, p.Preset).Scan(&id)
 		if err != nil {
 			return err
 		}
-		if err := c.audit(s, tx, "profile.create", "profile", id, map[string]any{"name": p.Name}); err != nil {
+		if err := c.audit(s, tx, "profile.create", "profile", id, map[string]any{"name": p.Name, "preset": p.Preset}); err != nil {
 			return err
 		}
 		js, err := oneJSON(c.ctx, tx, `SELECT * FROM device_profiles WHERE id=$1`, id)

@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { api } from '@/api/client'
 import type { Device, Image, Profile, Worker } from '@/api/types'
 import { parseLabels } from '@/lib/format'
-import { availability, canRun, defaultImage, type Availability } from '@/lib/availability'
+import { availability, canRun, defaultImage, notEnforced, profileFit, type Availability } from '@/lib/availability'
 import { useSession } from '@/stores/session'
 import Modal from '@/components/ui/Modal.vue'
 import Button from '@/components/ui/Button.vue'
@@ -17,6 +17,7 @@ const profiles = ref<Profile[]>([])
 const images = ref<Image[]>([])
 // What the workers can run right now (null: unknown, then nothing is ruled out).
 const avail = ref<Availability | null>(null)
+const workers = ref<Worker[] | null>(null)
 const name = ref('')
 const profileId = ref('')
 const imageId = ref('')
@@ -40,8 +41,11 @@ watch(
       ])
       profiles.value = p.items
       images.value = i.items
+      workers.value = w ? w.items : null
       avail.value = w ? availability(w.items) : null
-      profileId.value ||= p.items[0]?.id ?? ''
+      // The common mid-range phone by default, else the first profile something here can run.
+      const usable = p.items.filter((x) => !profileFit(x, workers.value))
+      profileId.value ||= (usable.find((x) => x.preset === 'phone-mid') ?? usable[0] ?? p.items[0])?.id ?? ''
       pickCompatibleImage()
     } catch (e) {
       error.value = e
@@ -68,6 +72,16 @@ watch(profileId, () => pickCompatibleImage())
 
 const selectedImage = computed(() => images.value.find((i) => i.id === imageId.value))
 const selectedProfile = computed(() => profiles.value.find((p) => p.id === profileId.value))
+// What the chosen image's engine cannot give this profile, and what it gives but does not enforce.
+const profileProblem = computed(() =>
+  selectedProfile.value && selectedImage.value ? profileFit(selectedProfile.value, workers.value, selectedImage.value.engine) : '',
+)
+const unenforced = computed(() => notEnforced(selectedImage.value?.engine, selectedProfile.value?.abi, workers.value))
+function profileLabel(p: Profile): string {
+  const why = profileFit(p, workers.value)
+  const gb = p.ram_mb % 1024 === 0 ? `${p.ram_mb / 1024} GB` : `${p.ram_mb} MB`
+  return `${p.name} — ${p.cpu_cores} vCPU, ${gb}, ${p.width}×${p.height}, ${p.abi}` + (why ? ` — ${s.localMode ? "this computer can't run it" : 'no worker can run it'}: ${why}` : '')
+}
 const abiMismatch = computed(() => selectedImage.value && selectedProfile.value && selectedImage.value.abi !== selectedProfile.value.abi)
 
 async function submit() {
@@ -103,7 +117,7 @@ async function submit() {
       </Field>
       <Field label="Profile" for="dev-profile">
         <select id="dev-profile" v-model="profileId" class="w-full" required>
-          <option v-for="p in profiles" :key="p.id" :value="p.id">{{ p.name }} — {{ p.cpu_cores }} vCPU, {{ p.ram_mb }} MB, {{ p.width }}×{{ p.height }}, {{ p.abi }}</option>
+          <option v-for="p in profiles" :key="p.id" :value="p.id" :disabled="!!profileFit(p, workers)">{{ profileLabel(p) }}</option>
         </select>
       </Field>
       <Field label="Android image" for="dev-image" hint="Only approved images can be used. Approve images in Catalog.">
@@ -116,6 +130,12 @@ async function submit() {
         <RouterLink to="/setup/android" class="font-medium text-brand underline">Set up real Android</RouterLink>
       </p>
       <p v-if="abiMismatch" class="text-xs text-warn">Profile and image ABIs differ; placement will reject this combination.</p>
+      <p v-else-if="profileProblem" class="text-xs text-warn" data-testid="profile-too-big">
+        The {{ selectedImage?.engine }} engine cannot give this profile: {{ profileProblem }}. Pick a smaller profile.
+      </p>
+      <p v-if="unenforced.length" class="text-xs text-muted" data-testid="profile-not-enforced">
+        The {{ selectedImage?.engine }} engine does not limit {{ unenforced.join(', ') }}: the device gets what the host has.
+      </p>
       <p v-if="selectedImage?.engine === 'mock'" class="text-xs text-muted">This image uses the <b>mock</b> engine: the device is simulated and labelled MOCK.</p>
       <Field label="Labels" for="dev-labels" hint="Comma separated key=value, used to target runs (e.g. pool=qa).">
         <input id="dev-labels" v-model="labels" placeholder="pool=qa, team=mobile" class="w-full" />

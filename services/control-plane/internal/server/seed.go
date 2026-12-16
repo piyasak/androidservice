@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/piyasak/androidservice/adapters"
 	"github.com/piyasak/androidservice/adapters/mock"
 	"github.com/piyasak/androidservice/packages/contracts/workflow"
 	"github.com/piyasak/androidservice/services/control-plane/internal/artifacts"
@@ -109,6 +110,14 @@ func (s *Server) seedCatalog(ctx context.Context, tx pgx.Tx, tid string, withRed
 		{"phone-large", 4, 4096, 16, 1080, 2400, 420, "x86_64", "14"},
 		{"tablet-arm64", 4, 4096, 16, 1600, 2560, 320, "arm64-v8a", "14"},
 	}
+	if s.cfg.LocalMode {
+		// The desktop app gets the hardware presets for this computer's CPU only: a profile it cannot run
+		// would only be a dead end.
+		profiles = nil
+		if err := ensurePresetProfiles(ctx, tx, tid, hostABI()); err != nil {
+			return err
+		}
+	}
 	for _, p := range profiles {
 		if _, err := tx.Exec(ctx, `INSERT INTO device_profiles(tenant_id,name,cpu_cores,ram_mb,disk_gb,width,height,dpi,abi,android_version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 			append([]any{tid}, p...)...); err != nil {
@@ -203,6 +212,12 @@ func hostABI() string {
 // owner installs that image through first-launch setup. A server tenant gets both, and its owner approves
 // them in the catalog. Idempotent.
 func (s *Server) ensureAVDCatalog(ctx context.Context, tx pgx.Tx, tid string) error {
+	if s.cfg.LocalMode {
+		// Installs from before the presets get them on their next start.
+		if err := ensurePresetProfiles(ctx, tx, tid, hostABI()); err != nil {
+			return err
+		}
+	}
 	for _, e := range avdEntries {
 		if s.cfg.LocalMode && e.abi != hostABI() {
 			continue
@@ -215,6 +230,22 @@ func (s *Server) ensureAVDCatalog(ctx context.Context, tx pgx.Tx, tid string) er
 			VALUES ($1,$2,'avd',$3,'15',$4,$5,$6) ON CONFLICT (tenant_id,name) DO NOTHING`,
 			tid, e.image, e.abi, e.ref, "Real Android 15 with Google Play (Android Emulator system image). Downloaded from Google by the owner under the Android SDK licence; not redistributed by DroidFleet.",
 			s.cfg.LocalMode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ensurePresetProfiles adds, if missing, a profile named after each built-in hardware preset for one ABI.
+// Idempotent; a profile the owner already has under that name is left as it is. No-op for an unknown ABI.
+func ensurePresetProfiles(ctx context.Context, tx pgx.Tx, tid, abi string) error {
+	if abi == "" {
+		return nil
+	}
+	for _, p := range adapters.HardwarePresets {
+		if _, err := tx.Exec(ctx, `INSERT INTO device_profiles(tenant_id,name,cpu_cores,ram_mb,disk_gb,width,height,dpi,abi,android_version,preset)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'15',$2) ON CONFLICT (tenant_id,name) DO NOTHING`,
+			tid, p.ID, p.CPUCores, p.RAMMB, p.DiskGB, p.Width, p.Height, p.DPI, abi); err != nil {
 			return err
 		}
 	}

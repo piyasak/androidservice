@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/piyasak/androidservice/adapters"
 	"github.com/piyasak/androidservice/services/control-plane/internal/entitlement"
 )
 
@@ -691,5 +692,40 @@ func TestServerCatalogOffersBothAVDImagesUnapproved(t *testing.T) {
 		if m == nil || m["source_ref"] != ref || m["approved"] != false {
 			t.Fatalf("%s: %v (all avd images: %v)", name, m, got)
 		}
+	}
+}
+
+func TestHardwarePresetProfiles(t *testing.T) {
+	e := newEnv(t)
+	code, out := e.call(admin, "GET", "/api/v1/hardware-presets", nil)
+	if code != 200 || len(out["items"].([]any)) != len(adapters.HardwarePresets) {
+		t.Fatalf("presets: %d %v", code, out)
+	}
+	// Fields left out take the preset's values; a field given overrides it.
+	code, p := e.call(admin, "POST", "/api/v1/profiles", map[string]any{"name": "mid-8gb", "preset": "phone-mid", "abi": "arm64-v8a", "ram_mb": 8192})
+	mid, _ := adapters.PresetByID("phone-mid")
+	if code != 201 || p["preset"] != "phone-mid" || p["ram_mb"] != float64(8192) || p["cpu_cores"] != float64(mid.CPUCores) ||
+		p["width"] != float64(mid.Width) || p["height"] != float64(mid.Height) || p["dpi"] != float64(mid.DPI) {
+		t.Fatalf("create from preset: %d %v", code, p)
+	}
+	if code, out := e.call(admin, "POST", "/api/v1/profiles", map[string]any{"name": "bad", "preset": "phone-x", "abi": "arm64-v8a"}); code != 422 {
+		t.Fatalf("unknown preset: %d %v", code, out)
+	}
+	// Without a preset every hardware field is still required.
+	if code, out := e.call(admin, "POST", "/api/v1/profiles", map[string]any{"name": "bare", "abi": "arm64-v8a"}); code != 422 {
+		t.Fatalf("bare profile: %d %v", code, out)
+	}
+}
+
+// A device runs the Android version of its image, whatever version its profile was written for.
+func TestDeviceTakesAndroidVersionFromImage(t *testing.T) {
+	e := newEnv(t)
+	e.startWorker(admin, "w-ver", nil)
+	p := e.req(201, admin, "POST", "/api/v1/profiles", map[string]any{"name": "mid-x86", "preset": "phone-mid", "abi": "x86_64", "android_version": "15"})
+	_, img := e.catalog(admin)
+	d := e.req(202, admin, "POST", "/api/v1/devices", map[string]any{"name": "ver-1", "profile_id": p["id"], "image_id": img})
+	spec := d["device"].(map[string]any)["requested_spec"].(map[string]any)
+	if spec["android_version"] != "14" {
+		t.Fatalf("requested_spec android_version = %v, want the image's 14", spec["android_version"])
 	}
 }

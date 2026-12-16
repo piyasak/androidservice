@@ -77,7 +77,18 @@ export interface Capability {
   supported: boolean
   reasons: string[] | null
   abis: string[] | null
-  details?: Record<string, unknown> | null
+  /** The full probe result, including the engine's limits and the hardware it enforces. */
+  details?: CapabilityDetails | null
+}
+
+export interface CapabilityDetails {
+  max_cpu?: number
+  max_ram_mb?: number
+  max_width?: number
+  max_height?: number
+  /** Hardware dimensions the engine enforces: cpu, ram, disk, display. */
+  honors?: string[]
+  [key: string]: unknown
 }
 
 export interface Worker {
@@ -117,6 +128,22 @@ export interface Profile {
   dpi: number
   abi: string
   android_version: string
+  /** Built-in hardware preset the profile was made from ('' for a custom profile). */
+  preset?: string
+}
+
+/** A built-in class of device, described by its hardware only (no make, model or identity). */
+export interface HardwarePreset {
+  id: string
+  name: string
+  description: string
+  form_factor: 'phone' | 'tablet' | string
+  cpu_cores: number
+  ram_mb: number
+  disk_gb: number
+  width: number
+  height: number
+  dpi: number
 }
 
 export interface Image {

@@ -122,6 +122,27 @@ now shows a Get started list that ticks itself off. Checked in the real UI again
 the default Create made a running MOCK device with no error; with the owner's SDK, real Android stayed the
 default. `make web-test` 37/37 (4 new); Playwright e2e 7/7 against a local server stack.
 
+Hardware presets (2026-12-15): profiles can start from four built-in classes (entry, mid-range and flagship
+phone; 10 inch tablet). A class describes hardware only: vCPUs, memory, data size, screen size and density.
+It never names a make or model and carries no device identity. `GET /api/v1/hardware-presets` lists the
+classes, and `POST /profiles` takes `preset` (migration 0002 records it). Each engine now reports what it
+enforces (`honors`): avd and mock enforce cpu, ram, disk and display; redroid enforces cpu, ram and display
+(docker `--cpus`/`--memory` and the redroid display boot arguments; `/data` is a host folder, so its size is
+not limited). The desktop catalog seeds the classes for this computer's CPU only, so a Mac no longer lists
+x86_64 profiles. Create device disables profiles no worker can run, says why, and defaults to the mid-range
+phone. A device now takes its Android version from its image (first-run finding 4).
+Evidence:
+- Go suite (`go test -count=1 -p 1 ./...` against local PostgreSQL) passes, including the new tests
+  `TestPresetsFitEngines`, `TestRedroidAppliesHardwarePresets` (4 presets mapped to docker argv by a fake
+  docker), `TestHardwarePresetProfiles` and `TestDeviceTakesAndroidVersionFromImage`.
+- `make web-test`: 41/41 tests pass (4 new).
+- Real Android on an Apple Silicon Mac (avd, android-15 arm64) with the flagship class:
+  - `wm size` 1440x3120, `wm density` 560
+  - MemTotal 8129212 kB, `nproc` 6
+  - `/data` 16G
+  - Android 15
+- Redroid was not booted here: it needs a Linux host.
+
 ## Desktop app, ADR 0006 phase 1 (2026-12-10)
 Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
 results say nothing about Android Emulator performance.
