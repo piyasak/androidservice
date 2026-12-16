@@ -131,6 +131,9 @@ type Spec struct {
 	// FreshStart makes a device cloned from a snapshot boot from its saved state every time and discard
 	// whatever was done on it at the next start. Only engines implementing FreshStarter honour it.
 	FreshStart bool `json:"fresh_start,omitempty"`
+	// Hardware is the rest of the template's hardware (cameras, sensors, screen behaviour). Nil: the engine's
+	// defaults, as for devices made before templates had peripherals.
+	Hardware *Peripherals `json:"hardware,omitempty"`
 	// Labels carry adapter options (e.g. mock failure injection). Never used to fake hardware identity.
 	Labels map[string]string `json:"labels,omitempty"`
 }
@@ -159,6 +162,9 @@ func (s Spec) Validate(c Capabilities) []string {
 	}
 	if c.MaxWidth > 0 && (s.Width > c.MaxWidth || s.Height > c.MaxHeight) {
 		out = append(out, fmt.Sprintf("display %dx%d exceeds max %dx%d", s.Width, s.Height, c.MaxWidth, c.MaxHeight))
+	}
+	if s.Hardware != nil {
+		out = append(out, s.Hardware.Validate()...)
 	}
 	if len(c.AndroidVers) > 0 && s.AndroidVersion != "" {
 		ok := false

@@ -2,6 +2,7 @@
 import { reactive, ref } from 'vue'
 import { api } from '@/api/client'
 import type { App, HardwarePreset, Image, Integration, Profile, SecretRef } from '@/api/types'
+import { samePeripherals } from '@/lib/availability'
 import { useSession } from '@/stores/session'
 import { useAction, useResource } from '@/composables/useResource'
 import { toast } from '@/composables/toast'
@@ -70,7 +71,8 @@ const delProfile = useAction(async (p: Profile) => {
 // Reset is offered only when a preset-made template no longer matches its preset.
 function differsFromPreset(p: Profile): boolean {
   const pre = presets.data.value?.items.find((x) => x.id === p.preset)
-  return !!pre && (['cpu_cores', 'ram_mb', 'disk_gb', 'width', 'height', 'dpi'] as const).some((k) => p[k] !== pre[k])
+  if (!pre) return false
+  return (['cpu_cores', 'ram_mb', 'disk_gb', 'width', 'height', 'dpi'] as const).some((k) => p[k] !== pre[k]) || !samePeripherals(p.hardware, pre.peripherals)
 }
 const ramText = (mb: number) => (mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb} MB`)
 

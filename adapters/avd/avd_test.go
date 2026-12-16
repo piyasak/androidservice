@@ -558,3 +558,47 @@ func TestFreshStartAndExplicitSave(t *testing.T) {
 		t.Fatalf("unknown device: %v", err)
 	}
 }
+
+// A template's peripherals reach config.ini; navigation and cutout are set through adb after every boot.
+func TestAVDAppliesPeripherals(t *testing.T) {
+	e := setup(t, playImg)
+	ctx := context.Background()
+	flag, _ := adapters.PresetByID("phone-flagship")
+	s := spec
+	hw := flag.Peripherals
+	hw.CameraFront, hw.Keyboard, hw.Orientation = "none", true, "landscape"
+	s.Hardware = &hw
+	if _, err := e.a.Create(ctx, "dev1", s); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := os.ReadFile(filepath.Join(e.a.avdHome(), "df-dev1.avd", "config.ini"))
+	for _, want := range []string{"hw.camera.back=emulated", "hw.camera.front=none", "hw.gps=yes", "hw.battery=yes", "hw.keyboard=yes",
+		"hw.audioInput=yes", "hw.initialOrientation=landscape", "hw.lcd.vsync=120", "hw.accelerometer=yes", "hw.gyroscope=yes",
+		"hw.sensors.pressure=yes", "hw.sensors.humidity=no", "hw.sensors.temperature=no"} {
+		if !strings.Contains(string(cfg), want+"\n") {
+			t.Errorf("config.ini missing %q", want)
+		}
+	}
+	if _, err := e.a.Start(ctx, "dev1"); err != nil {
+		t.Fatal(err)
+	}
+	log, _ := os.ReadFile(e.log)
+	for _, want := range []string{"overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural",
+		"overlay enable-exclusive --category com.android.internal.display.cutout.emulation.hole",
+		"settings put system user_rotation 1", "window fixed-to-user-rotation enabled"} {
+		if !strings.Contains(string(log), want) {
+			t.Errorf("adb log lacks %q", want)
+		}
+	}
+	// Without peripherals (older devices) nothing is changed after boot.
+	if _, err := e.a.Create(ctx, "dev2", spec); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(e.log, nil, 0o644)
+	if _, err := e.a.Start(ctx, "dev2"); err != nil {
+		t.Fatal(err)
+	}
+	if log, _ := os.ReadFile(e.log); strings.Contains(string(log), "overlay") {
+		t.Fatalf("a device without peripherals got overlay changes:\n%s", log)
+	}
+}

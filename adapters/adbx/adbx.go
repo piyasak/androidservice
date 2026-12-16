@@ -265,3 +265,60 @@ func Devices(ctx context.Context, r *execx.Runner) (map[string]string, error) {
 }
 
 var _ = fmt.Sprintf
+
+// Display-cutout emulation overlays shipped with Android, by template cutout kind. Shapes checked on an
+// Android 15 emulator: "tall" is a centred 96x48 dp notch, "hole" a punch hole, "corner" a top-right corner.
+var cutoutOverlays = map[string]string{
+	"notch":      "com.android.internal.display.cutout.emulation.tall",
+	"punch_hole": "com.android.internal.display.cutout.emulation.hole",
+	"corner":     "com.android.internal.display.cutout.emulation.corner",
+}
+
+// Every overlay in Android's display-cutout emulation category ("none" turns them all off).
+var allCutoutOverlays = []string{"corner", "double", "hole", "tall", "waterfall"}
+
+// SetNavigation selects gesture or 3-button system navigation through Android's navigation-bar overlays.
+func (a *ADB) SetNavigation(ctx context.Context, mode string) error {
+	pkg := map[string]string{"gestures": "com.android.internal.systemui.navbar.gestural", "buttons": "com.android.internal.systemui.navbar.threebutton"}[mode]
+	if pkg == "" {
+		return adapters.Errf(adapters.CodeInvalid, "navigation", "unknown navigation mode")
+	}
+	_, err := a.run(ctx, "shell", "cmd", "overlay", "enable-exclusive", "--category", pkg)
+	return err
+}
+
+// SetCutout turns on the display-cutout emulation for a kind, or turns every one off for "none".
+func (a *ADB) SetCutout(ctx context.Context, kind string) error {
+	if kind == "none" {
+		for _, name := range allCutoutOverlays {
+			// An overlay that is absent or already off is not an error.
+			_, _ = a.run(ctx, "shell", "cmd", "overlay", "disable", "com.android.internal.display.cutout.emulation."+name)
+		}
+		return nil
+	}
+	pkg := cutoutOverlays[kind]
+	if pkg == "" {
+		return adapters.Errf(adapters.CodeInvalid, "cutout", "unknown cutout kind")
+	}
+	_, err := a.run(ctx, "shell", "cmd", "overlay", "enable-exclusive", "--category", pkg)
+	return err
+}
+
+// SetRotation locks the screen in portrait or landscape (turns auto-rotate off).
+func (a *ADB) SetRotation(ctx context.Context, orientation string) error {
+	rot := map[string]string{"portrait": "0", "landscape": "1"}[orientation]
+	if rot == "" {
+		return adapters.Errf(adapters.CodeInvalid, "rotation", "orientation must be portrait or landscape")
+	}
+	if _, err := a.run(ctx, "shell", "settings", "put", "system", "accelerometer_rotation", "0"); err != nil {
+		return err
+	}
+	if _, err := a.run(ctx, "shell", "settings", "put", "system", "user_rotation", rot); err != nil {
+		return err
+	}
+	// Launchers ask for portrait, which wins over the user rotation unless the display is fixed to it
+	// (checked on an Android 15 emulator: without this a landscape lock stays at ROTATION_0).
+	fixed := map[string]string{"portrait": "default", "landscape": "enabled"}[orientation]
+	_, err := a.run(ctx, "shell", "cmd", "window", "fixed-to-user-rotation", fixed)
+	return err
+}

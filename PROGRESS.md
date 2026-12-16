@@ -182,6 +182,57 @@ Evidence:
 - `make desktop-web desktop-macos`, then `./scripts/desktop-selftest.sh` on the built app: 9/9 steps passed,
   `ok: true`.
 
+Template peripherals (2026-12-16): a template also describes what the device has and how its screen
+behaves. It describes hardware only, never a make or model:
+- back and front camera
+- sensors
+- GPS, battery, audio, hardware keyboard
+- orientation
+- navigation (gestures or 3 buttons)
+- display cutout (none, notch, punch hole, corner)
+- refresh rate (60/90/120 Hz)
+
+The four presets carry their own peripherals (migration 0004; existing preset templates are backfilled).
+`engine_defaults: true` leaves a template without peripherals. Each engine reports which ones it applies
+(`honors`), and the template editor names the ones an engine here leaves out.
+
+Checked on a real Android 15 emulator (arm64, the owner's SDK) with two templates that set opposite values:
+
+| Peripheral | Result |
+|---|---|
+| refresh rate | 120 Hz and 60 Hz, from `dumpsys display` |
+| navigation | `navbar.threebutton` / `navbar.gestural` overlay enabled |
+| cutout | notch = the centred `tall` overlay (96×48 dp cutoutSpec) |
+| cameras | back only → `Number of camera devices: 1`; none → 0 |
+| sensors | sensors turned off disappear; the emulator still lists their uncalibrated variants |
+| battery | off → `present: false` |
+| keyboard | on → `qwerty`, off → `nokeys` |
+| orientation | landscape → `ROTATION_90`, `-land-` config |
+| GPS | off: the `gps` provider stays, so avd does not claim it |
+| audio | off: the speaker stays, so avd does not claim it |
+
+Bugs this check found, fixed in `b70dfb5`:
+- "notch" had enabled the corner overlay.
+- Landscape stayed portrait. The display now has to be fixed to the user rotation, because the launcher
+  asks for portrait.
+
+Redroid applies rotation, navigation and refresh rate (`androidboot.redroid_fps`). It was not booted here,
+because it needs a Linux host.
+
+Evidence:
+- `go test ./adapters/...` passes, including the new `TestScreenBehaviourCommands`,
+  `TestAVDAppliesPeripherals` and `TestRedroidAppliesPeripherals`.
+- Against local PostgreSQL, `TestTemplatePeripherals` covers:
+  - preset stored
+  - 422
+  - PATCH
+  - device `requested_spec.hardware`
+  - reset
+  - `engine_defaults`
+- `make web-test`: 43/43 tests pass.
+- The avd tests take minutes, and time out, while a real emulator runs on the same host. Without one,
+  `./adapters/avd` takes 28 s.
+
 ## Desktop app, ADR 0006 phase 1 (2026-12-10)
 Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
 results say nothing about Android Emulator performance.

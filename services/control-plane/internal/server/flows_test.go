@@ -798,3 +798,49 @@ func TestHardwareTemplates(t *testing.T) {
 		}
 	}
 }
+
+// A template's peripherals are validated, stored, reset with the preset and copied into a new device's spec.
+func TestTemplatePeripherals(t *testing.T) {
+	e := newEnv(t)
+	e.startWorker(admin, "w-hw", nil)
+	_, img := e.catalog(admin)
+	flag, _ := adapters.PresetByID("phone-flagship")
+
+	p := e.req(201, admin, "POST", "/api/v1/profiles", map[string]any{"name": "flag", "preset": "phone-flagship", "abi": "x86_64"})
+	hw := p["hardware"].(map[string]any)
+	if hw["refresh_hz"] != float64(120) || hw["cutout"] != "punch_hole" || len(hw["sensors"].([]any)) != len(flag.Peripherals.Sensors) {
+		t.Fatalf("preset peripherals not stored: %v", hw)
+	}
+	id := p["id"].(string)
+	bad := map[string]any{"camera_back": "webcam0", "camera_front": "none", "sensors": []string{"x"}, "orientation": "portrait",
+		"navigation": "gestures", "cutout": "none", "refresh_hz": 60}
+	e.req(422, admin, "PATCH", "/api/v1/profiles/"+id, map[string]any{"hardware": bad})
+	good := map[string]any{"camera_back": "emulated", "camera_front": "none", "sensors": []string{"accelerometer"}, "gps": false,
+		"battery": true, "audio": false, "keyboard": true, "orientation": "landscape", "navigation": "buttons", "cutout": "none", "refresh_hz": 60}
+	got := e.req(200, admin, "PATCH", "/api/v1/profiles/"+id, map[string]any{"hardware": good})["hardware"].(map[string]any)
+	if got["navigation"] != "buttons" || got["keyboard"] != true || got["gps"] != false {
+		t.Fatalf("patched peripherals: %v", got)
+	}
+	d := e.req(202, admin, "POST", "/api/v1/devices", map[string]any{"name": "hw-1", "profile_id": id, "image_id": img})
+	spec := d["device"].(map[string]any)["requested_spec"].(map[string]any)["hardware"].(map[string]any)
+	if spec["orientation"] != "landscape" || spec["camera_front"] != "none" {
+		t.Fatalf("device spec peripherals: %v", spec)
+	}
+	if got := e.req(200, admin, "POST", "/api/v1/profiles/"+id+"/reset", nil)["hardware"].(map[string]any); got["refresh_hz"] != float64(120) || got["navigation"] != "gestures" {
+		t.Fatalf("reset peripherals: %v", got)
+	}
+	// A custom template without peripherals keeps the engines' defaults.
+	c := e.req(201, admin, "POST", "/api/v1/profiles", map[string]any{"name": "bare", "abi": "x86_64", "cpu_cores": 2, "ram_mb": 2048, "disk_gb": 8, "width": 720, "height": 1280, "dpi": 320})
+	if c["hardware"] != nil {
+		t.Fatalf("custom template got peripherals: %v", c["hardware"])
+	}
+	// engine_defaults drops a preset's peripherals on create, clears them on edit, and cannot go with hardware.
+	nd := e.req(201, admin, "POST", "/api/v1/profiles", map[string]any{"name": "flag-plain", "preset": "phone-flagship", "abi": "x86_64", "engine_defaults": true})
+	if nd["hardware"] != nil {
+		t.Fatalf("engine_defaults create kept peripherals: %v", nd["hardware"])
+	}
+	if got := e.req(200, admin, "PATCH", "/api/v1/profiles/"+id, map[string]any{"engine_defaults": true}); got["hardware"] != nil {
+		t.Fatalf("engine_defaults patch kept peripherals: %v", got["hardware"])
+	}
+	e.req(422, admin, "PATCH", "/api/v1/profiles/"+id, map[string]any{"engine_defaults": true, "hardware": good})
+}

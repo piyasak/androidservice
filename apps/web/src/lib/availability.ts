@@ -1,4 +1,4 @@
-import type { Capability, Image, Profile, Worker } from '@/api/types'
+import type { Capability, Image, Peripherals, Profile, Worker } from '@/api/types'
 
 /** Engine -> ABIs that at least one online, non-draining worker can run right now. */
 export type Availability = Map<string, Set<string>>
@@ -81,4 +81,28 @@ export function fitByEngine(p: Shape, workers: FitWorker[] | null): { engine: st
     workers.filter((w) => w.status === 'online' && !w.draining).flatMap((w) => (w.capabilities ?? []).filter((c) => c.supported).map((c) => c.engine)),
   )
   return [...engines].sort().map((engine) => ({ engine, problem: profileFit(p, workers, engine) }))
+}
+
+/** Template peripherals, in the order the adapters list them (adapters.PeripheralDimensions). */
+export const PERIPHERAL_DIMENSIONS = ['cameras', 'sensors', 'gps', 'battery', 'audio', 'keyboard', 'orientation', 'navigation', 'cutout', 'refresh'] as const
+
+/**
+ * For each engine an online worker supports for this ABI, the template peripherals it does not apply
+ * (engines that do not report what they honour are left out: nothing is known about them).
+ */
+export function peripheralsNotApplied(abi: string, workers: FitWorker[] | null): { engine: string; missing: string[] }[] {
+  if (!workers) return []
+  const byEngine = new Map<string, string[]>()
+  for (const c of capsFor(workers, abi)) {
+    const honors = c.details?.honors
+    if (honors && !byEngine.has(c.engine)) byEngine.set(c.engine, PERIPHERAL_DIMENSIONS.filter((d) => !honors.includes(d)))
+  }
+  return [...byEngine].sort(([a], [b]) => a.localeCompare(b)).map(([engine, missing]) => ({ engine, missing }))
+}
+
+/** Whether two sets of peripherals are the same (field by field: stored JSON does not keep key order). */
+export function samePeripherals(a: Peripherals | null | undefined, b: Peripherals | null | undefined): boolean {
+  if (!a || !b) return !a && !b
+  const keys = ['camera_back', 'camera_front', 'gps', 'battery', 'audio', 'keyboard', 'orientation', 'navigation', 'cutout', 'refresh_hz'] as const
+  return keys.every((k) => a[k] === b[k]) && [...(a.sensors ?? [])].sort().join() === [...(b.sensors ?? [])].sort().join()
 }

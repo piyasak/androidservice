@@ -2,6 +2,7 @@ package adapters_test
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/piyasak/androidservice/adapters"
@@ -28,7 +29,7 @@ func TestPresetsFitEngines(t *testing.T) {
 		if p.FormFactor != "phone" && p.FormFactor != "tablet" {
 			t.Errorf("%s: form factor %q", p.ID, p.FormFactor)
 		}
-		if got, ok := adapters.PresetByID(p.ID); !ok || got != p {
+		if got, ok := adapters.PresetByID(p.ID); !ok || !reflect.DeepEqual(got, p) {
 			t.Errorf("PresetByID(%s) = %+v, %v", p.ID, got, ok)
 		}
 		for _, c := range caps {
@@ -44,5 +45,27 @@ func TestPresetsFitEngines(t *testing.T) {
 	}
 	if _, ok := adapters.PresetByID("nope"); ok {
 		t.Fatal("unknown preset found")
+	}
+}
+
+func TestPresetPeripheralsValid(t *testing.T) {
+	for _, p := range adapters.HardwarePresets {
+		if errs := p.Peripherals.Validate(); len(errs) > 0 {
+			t.Errorf("%s: %v", p.ID, errs)
+		}
+	}
+}
+
+func TestPeripheralsValidateRejectsUnknownValues(t *testing.T) {
+	bad := adapters.Peripherals{CameraBack: "webcam0", CameraFront: "none", Sensors: []string{"gyroscope", "gyroscope", "x;reboot"},
+		Orientation: "upside", Navigation: "gestures", Cutout: "none", RefreshHz: 144}
+	errs := bad.Validate()
+	if len(errs) != 5 {
+		t.Fatalf("want 5 problems (camera, orientation, refresh, duplicate and unknown sensor), got %v", errs)
+	}
+	mid, _ := adapters.PresetByID("phone-mid")
+	tab, _ := adapters.PresetByID("tablet-10")
+	if d := mid.Peripherals.Differences(tab.Peripherals); !reflect.DeepEqual(d, []string{"sensors", "gps", "orientation", "cutout", "refresh"}) {
+		t.Fatalf("differences: %v", d)
 	}
 }

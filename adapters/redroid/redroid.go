@@ -5,6 +5,7 @@ package redroid
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -73,7 +74,9 @@ func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 		StreamJPEG: true, UITree: true, AndroidVers: []string{"11", "12", "13", "14", "15"},
 		// docker --cpus/--memory and the redroid display boot arguments. /data is a host directory, so its
 		// size is bounded by the host disk, not by the profile.
-		Honors: []string{adapters.HWCPU, adapters.HWRAM, adapters.HWDisplay}}
+		// Orientation and navigation are Android settings applied over adb after boot; refresh is the
+		// redroid_fps boot argument. Cameras, sensors, GPS and battery need hardware HALs redroid lacks.
+		Honors: []string{adapters.HWCPU, adapters.HWRAM, adapters.HWDisplay, adapters.HWRefresh, adapters.HWOrientation, adapters.HWNavigation}}
 	var reasons []string
 	if a.o.GOOS != "linux" {
 		reasons = append(reasons, "redroid requires a Linux host kernel")
@@ -145,6 +148,12 @@ func (a *Adapter) Create(ctx context.Context, id string, spec adapters.Spec) (ad
 		spec.ImageRef,
 		"androidboot.redroid_width=" + strconv.Itoa(spec.Width), "androidboot.redroid_height=" + strconv.Itoa(spec.Height),
 		"androidboot.redroid_dpi=" + strconv.Itoa(spec.DPI), "androidboot.redroid_gpu_mode=guest"}
+	if spec.Hardware != nil {
+		args = append(args, "androidboot.redroid_fps="+strconv.Itoa(spec.Hardware.RefreshHz))
+	}
+	if err := a.writeHardware(id, spec.Hardware); err != nil {
+		return adapters.Observed{}, adapters.Errf(adapters.CodeInternal, "create", "hardware: %v", err)
+	}
 	if _, err := a.o.Runner.Run(ctx, "docker", args...); err != nil {
 		return adapters.Observed{}, adapters.Errf(adapters.CodeUnavailable, "create", "%v", err)
 	}
@@ -210,8 +219,45 @@ func (a *Adapter) Start(ctx context.Context, id string) (adapters.Observed, erro
 	if err := d.WaitBoot(bctx); err != nil {
 		return o, err
 	}
+	// Screen settings Android keeps in /data; applied at every start.
+	if hw := a.readHardware(id); hw != nil {
+		if err := d.SetRotation(bctx, hw.Orientation); err != nil {
+			return o, adapters.Errf(adapters.CodeUnavailable, "start", "set orientation: %v", err)
+		}
+		if err := d.SetNavigation(bctx, hw.Navigation); err != nil {
+			return o, adapters.Errf(adapters.CodeUnavailable, "start", "set navigation: %v", err)
+		}
+	}
 	o.State = adapters.StateRunning
 	return o, nil
+}
+
+// The template's peripherals are kept next to (not inside) the device's /data directory.
+func (a *Adapter) hardwarePath(id string) string {
+	return filepath.Join(a.o.DataDir, id+".hardware.json")
+}
+
+func (a *Adapter) writeHardware(id string, hw *adapters.Peripherals) error {
+	if hw == nil {
+		return nil
+	}
+	b, err := json.Marshal(hw)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(a.hardwarePath(id), b, 0o600)
+}
+
+func (a *Adapter) readHardware(id string) *adapters.Peripherals {
+	b, err := os.ReadFile(a.hardwarePath(id))
+	if err != nil {
+		return nil
+	}
+	var hw adapters.Peripherals
+	if json.Unmarshal(b, &hw) != nil || len(hw.Validate()) > 0 {
+		return nil
+	}
+	return &hw
 }
 
 func (a *Adapter) Stop(ctx context.Context, id string) (adapters.Observed, error) {
@@ -237,6 +283,7 @@ func (a *Adapter) Delete(ctx context.Context, id string) error {
 	p := a.dataPath(id)
 	if a.o.DataDir != "" && strings.HasPrefix(p, filepath.Clean(a.o.DataDir)+string(os.PathSeparator)) {
 		_ = os.RemoveAll(p)
+		_ = os.Remove(a.hardwarePath(id))
 	}
 	return nil
 }

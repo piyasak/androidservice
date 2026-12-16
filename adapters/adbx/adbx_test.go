@@ -68,3 +68,44 @@ func TestUITreeRetriesWithoutHierarchy(t *testing.T) {
 		t.Fatalf("error should carry uiautomator's message: %v", err)
 	}
 }
+
+func TestScreenBehaviourCommands(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake")
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "log")
+	p := filepath.Join(dir, "adb")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\necho \"$@\" >> "+log+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := &ADB{R: &execx.Runner{Paths: map[string]string{"adb": p}, Timeout: 10 * time.Second}, Serial: "emulator-5580"}
+	ctx := context.Background()
+	run := func(f func() error) string {
+		_ = os.WriteFile(log, nil, 0o644)
+		if err := f(); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(log)
+		return string(b)
+	}
+	// A notch is the centred "tall" overlay (the "corner" overlay is a corner cutout).
+	if got := run(func() error { return d.SetCutout(ctx, "notch") }); !strings.Contains(got, "cutout.emulation.tall") {
+		t.Fatalf("notch: %s", got)
+	}
+	if got := run(func() error { return d.SetCutout(ctx, "corner") }); !strings.Contains(got, "cutout.emulation.corner") {
+		t.Fatalf("corner: %s", got)
+	}
+	if got := run(func() error { return d.SetCutout(ctx, "none") }); strings.Count(got, "overlay disable") != 5 {
+		t.Fatalf("none must turn every cutout overlay off: %s", got)
+	}
+	if got := run(func() error { return d.SetRotation(ctx, "landscape") }); !strings.Contains(got, "user_rotation 1") || !strings.Contains(got, "fixed-to-user-rotation enabled") {
+		t.Fatalf("landscape: %s", got)
+	}
+	if got := run(func() error { return d.SetRotation(ctx, "portrait") }); !strings.Contains(got, "user_rotation 0") || !strings.Contains(got, "fixed-to-user-rotation default") {
+		t.Fatalf("portrait: %s", got)
+	}
+	if err := d.SetCutout(ctx, "tall"); err == nil {
+		t.Fatal("unknown cutout kind accepted")
+	}
+}

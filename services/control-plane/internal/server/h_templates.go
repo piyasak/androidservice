@@ -19,6 +19,10 @@ type profilePatch struct {
 	Height   *int    `json:"height"`
 	DPI      *int    `json:"dpi"`
 	ABI      *string `json:"abi"`
+	// Hardware replaces the template's peripherals as a whole.
+	Hardware *adapters.Peripherals `json:"hardware"`
+	// EngineDefaults clears the peripherals (each engine's defaults are used).
+	EngineDefaults bool `json:"engine_defaults"`
 }
 
 func (s *Server) updateProfile(c *rc) error {
@@ -32,8 +36,8 @@ func (s *Server) updateProfile(c *rc) error {
 	}
 	return c.tx(s, func(tx pgx.Tx) error {
 		var p profileReq
-		err := tx.QueryRow(c.ctx, `SELECT name, cpu_cores, ram_mb, disk_gb, width, height, dpi, abi FROM device_profiles WHERE id=$1 AND tenant_id=$2 FOR UPDATE`,
-			id, c.tenantID).Scan(&p.Name, &p.CPUCores, &p.RAMMB, &p.DiskGB, &p.Width, &p.Height, &p.DPI, &p.ABI)
+		err := tx.QueryRow(c.ctx, `SELECT name, cpu_cores, ram_mb, disk_gb, width, height, dpi, abi, hardware FROM device_profiles WHERE id=$1 AND tenant_id=$2 FOR UPDATE`,
+			id, c.tenantID).Scan(&p.Name, &p.CPUCores, &p.RAMMB, &p.DiskGB, &p.Width, &p.Height, &p.DPI, &p.ABI, &p.Hardware)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		} else if err != nil {
@@ -50,6 +54,14 @@ func (s *Server) updateProfile(c *rc) error {
 		if in.ABI != nil {
 			p.ABI = *in.ABI
 		}
+		if in.Hardware != nil && in.EngineDefaults {
+			return unprocessable("invalid_profile", "profile rejected", []string{"hardware and engine_defaults cannot both be set"})
+		}
+		if in.Hardware != nil {
+			p.Hardware = in.Hardware
+		} else if in.EngineDefaults {
+			p.Hardware = nil
+		}
 		set(&p.CPUCores, in.CPUCores)
 		set(&p.RAMMB, in.RAMMB)
 		set(&p.DiskGB, in.DiskGB)
@@ -62,8 +74,8 @@ func (s *Server) updateProfile(c *rc) error {
 		if err := p.validate(); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(c.ctx, `UPDATE device_profiles SET name=$3, cpu_cores=$4, ram_mb=$5, disk_gb=$6, width=$7, height=$8, dpi=$9, abi=$10, updated_at=now()
-			WHERE id=$1 AND tenant_id=$2`, id, c.tenantID, p.Name, p.CPUCores, p.RAMMB, p.DiskGB, p.Width, p.Height, p.DPI, p.ABI); err != nil {
+		if _, err := tx.Exec(c.ctx, `UPDATE device_profiles SET name=$3, cpu_cores=$4, ram_mb=$5, disk_gb=$6, width=$7, height=$8, dpi=$9, abi=$10, hardware=$11, updated_at=now()
+			WHERE id=$1 AND tenant_id=$2`, id, c.tenantID, p.Name, p.CPUCores, p.RAMMB, p.DiskGB, p.Width, p.Height, p.DPI, p.ABI, hwJSON(p.Hardware)); err != nil {
 			return err
 		}
 		if err := c.audit(s, tx, "profile.update", "profile", id, map[string]any{"name": p.Name}); err != nil {
@@ -100,8 +112,8 @@ func (s *Server) setDefaultProfile(c *rc) error {
 	})
 }
 
-// resetProfile puts a template made from a built-in preset back to the preset's hardware. Its name and ABI
-// stay as they are.
+// resetProfile puts a template made from a built-in preset back to the preset's hardware, peripherals
+// included. Its name and ABI stay as they are.
 func (s *Server) resetProfile(c *rc) error {
 	id, err := c.uuidParam("id")
 	if err != nil {
@@ -119,8 +131,8 @@ func (s *Server) resetProfile(c *rc) error {
 		if !ok {
 			return unprocessable("not_from_preset", "only a template made from a built-in preset can be reset", nil)
 		}
-		if _, err := tx.Exec(c.ctx, `UPDATE device_profiles SET cpu_cores=$3, ram_mb=$4, disk_gb=$5, width=$6, height=$7, dpi=$8, updated_at=now()
-			WHERE id=$1 AND tenant_id=$2`, id, c.tenantID, hp.CPUCores, hp.RAMMB, hp.DiskGB, hp.Width, hp.Height, hp.DPI); err != nil {
+		if _, err := tx.Exec(c.ctx, `UPDATE device_profiles SET cpu_cores=$3, ram_mb=$4, disk_gb=$5, width=$6, height=$7, dpi=$8, hardware=$9, updated_at=now()
+			WHERE id=$1 AND tenant_id=$2`, id, c.tenantID, hp.CPUCores, hp.RAMMB, hp.DiskGB, hp.Width, hp.Height, hp.DPI, hwJSON(&hp.Peripherals)); err != nil {
 			return err
 		}
 		if err := c.audit(s, tx, "profile.reset", "profile", id, map[string]any{"preset": preset}); err != nil {
