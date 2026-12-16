@@ -233,6 +233,46 @@ Evidence:
 - The avd tests take minutes, and time out, while a real emulator runs on the same host. Without one,
   `./adapters/avd` takes 28 s.
 
+Runtime conditions (2026-12-16): a running device can be put in test conditions from the Conditions card on
+Device detail, through `POST /devices/{id}/conditions`, or through the workflow steps `set_network`,
+`set_battery`, `set_location` and `rotate`. The conditions are:
+- network: normal, 4G, 3G, 2G or offline
+- battery level and charging
+- a GPS position
+- portrait or landscape
+
+Each engine lists what it can set (`conditions` in its capabilities):
+- avd: all four
+- redroid: battery and rotation (it has no emulator console)
+- mock: records all four
+
+The server refuses a condition the engine cannot set (422), and refuses a device that is not running (409).
+Conditions end when the device stops or restarts: the adapters reset them at start, and the server clears
+`devices.conditions` (migration 0005). Conditions a workflow step sets are not shown on Device detail.
+
+Checked on a real Android 15 emulator through the API:
+
+| Condition | Result |
+|---|---|
+| network edge | `emu network status`: 473600 bit/s, 80–400 ms latency |
+| battery | `level: 12`, `AC powered: false`, `status: 3` |
+| landscape | `-land-` config |
+| offline | `airplane_mode_on` = 1 |
+| location 48.8584, 2.2945 | with Maps asking for GPS, the gps provider's last location is `48.858400,2.294500` |
+| after stop and start | airplane mode 0, battery back to 100 % on AC, network unlimited, `conditions` `{}` |
+
+Evidence:
+- `go test ./adapters/... ./packages/... ./services/worker/...` passes. The new tests are
+  `TestConditionsValidate`, `TestConditionsMerge`, `TestApplyConditionsCommands`,
+  `TestConditionsRecordedUntilStop`, `TestConditionSteps` and `TestConditionStepsReachTheAdapter`.
+- Against local PostgreSQL, `TestDeviceConditions` covers:
+  - 409 when the device is not running
+  - 422 for bad values
+  - 403 for a viewer
+  - the merge
+  - clearing on stop
+- `make web-test` passes.
+
 ## Desktop app, ADR 0006 phase 1 (2026-12-10)
 Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
 results say nothing about Android Emulator performance.
