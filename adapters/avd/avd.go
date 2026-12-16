@@ -236,8 +236,11 @@ func (a *Adapter) installedImages() []string {
 func (a *Adapter) Probe(ctx context.Context) adapters.Capabilities {
 	c := adapters.Capabilities{Engine: adapters.EngineAVD, ABIs: a.abis(), MaxCPU: runtime.NumCPU(), MaxRAMMB: 8192,
 		MaxWidth: 2160, MaxHeight: 3840, Snapshot: true, StreamJPEG: true, UITree: true,
+		// Checked on an Android 15 emulator: hw.gps=no keeps the gps location provider and hw.audioOutput=no keeps
+		// the speaker, so GPS and audio are written to config.ini but not claimed. Sensors turned off disappear,
+		// though the emulator still lists their uncalibrated variants.
 		Honors: []string{adapters.HWCPU, adapters.HWRAM, adapters.HWDisk, adapters.HWDisplay, adapters.HWCameras, adapters.HWSensors,
-			adapters.HWGPS, adapters.HWBattery, adapters.HWAudio, adapters.HWKeyboard, adapters.HWOrientation, adapters.HWNavigation,
+			adapters.HWBattery, adapters.HWKeyboard, adapters.HWOrientation, adapters.HWNavigation,
 			adapters.HWCutout, adapters.HWRefresh}}
 	var reasons []string
 	switch a.o.GOOS {
@@ -812,6 +815,10 @@ func applyScreen(ctx context.Context, dev *adbx.ADB, hw *adapters.Peripherals) e
 	}
 	if err := dev.SetCutout(ctx, hw.Cutout); err != nil {
 		return adapters.Errf(adapters.CodeUnavailable, "start", "set display cutout: %v", err)
+	}
+	// hw.initialOrientation alone leaves the screen in portrait.
+	if err := dev.SetRotation(ctx, hw.Orientation); err != nil {
+		return adapters.Errf(adapters.CodeUnavailable, "start", "set orientation: %v", err)
 	}
 	return nil
 }

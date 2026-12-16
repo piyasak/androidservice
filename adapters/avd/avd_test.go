@@ -584,7 +584,8 @@ func TestAVDAppliesPeripherals(t *testing.T) {
 	}
 	log, _ := os.ReadFile(e.log)
 	for _, want := range []string{"overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural",
-		"overlay enable-exclusive --category com.android.internal.display.cutout.emulation.hole"} {
+		"overlay enable-exclusive --category com.android.internal.display.cutout.emulation.hole",
+		"settings put system user_rotation 1", "window fixed-to-user-rotation enabled"} {
 		if !strings.Contains(string(log), want) {
 			t.Errorf("adb log lacks %q", want)
 		}

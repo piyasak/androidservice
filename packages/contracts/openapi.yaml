@@ -541,7 +541,7 @@ components:
         keyboard: {type: boolean}
         orientation: {type: string, enum: [portrait, landscape]}
         navigation: {type: string, enum: [gestures, buttons]}
-        cutout: {type: string, enum: [none, notch, punch_hole, tall]}
+        cutout: {type: string, enum: [none, notch, punch_hole, corner]}
         refresh_hz: {type: integer, enum: [60, 90, 120]}
     Error:
       type: object

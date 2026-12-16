@@ -15,7 +15,7 @@ const (
 	HWKeyboard    = "keyboard"    // physical keyboard
 	HWOrientation = "orientation" // portrait or landscape at boot
 	HWNavigation  = "navigation"  // gesture or 3-button system navigation
-	HWCutout      = "cutout"      // display cutout (notch, punch hole)
+	HWCutout      = "cutout"      // display cutout (notch, punch hole, corner)
 	HWRefresh     = "refresh"     // display refresh rate
 )
 
@@ -27,7 +27,7 @@ var (
 	CameraModes      = []string{"none", "emulated"}
 	Orientations     = []string{"portrait", "landscape"}
 	NavigationModes  = []string{"gestures", "buttons"}
-	CutoutKinds      = []string{"none", "notch", "punch_hole", "tall"}
+	CutoutKinds      = []string{"none", "notch", "punch_hole", "corner"}
 	RefreshRatesHz   = []int{60, 90, 120}
 	allPeripheralDim = []string{HWCameras, HWSensors, HWGPS, HWBattery, HWAudio, HWKeyboard, HWOrientation, HWNavigation, HWCutout, HWRefresh}
 )

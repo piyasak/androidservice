@@ -28,7 +28,7 @@ function copyPeripherals(from: Peripherals | null | undefined) {
   Object.assign(per, from ? { ...from, sensors: [...(from.sensors ?? [])] } : defaultPeripherals())
 }
 const SENSORS = ['accelerometer', 'gyroscope', 'proximity', 'magnetometer', 'light', 'pressure', 'humidity', 'temperature']
-const CUTOUTS: Record<Peripherals['cutout'], string> = { none: 'None', notch: 'Notch', punch_hole: 'Punch hole', tall: 'Tall notch' }
+const CUTOUTS: Record<Peripherals['cutout'], string> = { none: 'None', notch: 'Notch', punch_hole: 'Punch hole', corner: 'Corner' }
 const workers = ref<Worker[] | null>(null)
 const busy = ref(false)
 const error = ref<unknown>(null)

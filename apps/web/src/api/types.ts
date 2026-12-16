@@ -42,7 +42,7 @@ export interface Peripherals {
   keyboard: boolean
   orientation: 'portrait' | 'landscape'
   navigation: 'gestures' | 'buttons'
-  cutout: 'none' | 'notch' | 'punch_hole' | 'tall'
+  cutout: 'none' | 'notch' | 'punch_hole' | 'corner'
   refresh_hz: number
 }
 
