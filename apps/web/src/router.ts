@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useSession } from '@/stores/session'
 import { androidSetup, setupSkipped } from '@/api/desktop'
+import { clearOnNavigate } from '@/composables/toast'
 
 const routes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { public: true } },
@@ -37,6 +38,10 @@ async function needsAndroidSetup(): Promise<boolean> {
     return false
   }
 }
+
+router.afterEach((to, from) => {
+  if (to.path !== from.path) clearOnNavigate()
+})
 
 router.beforeEach(async (to) => {
   const s = useSession()
