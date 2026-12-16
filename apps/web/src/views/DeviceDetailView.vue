@@ -181,9 +181,9 @@ const cameraText = (p: { camera_back: string; camera_front: string }) =>
 
       <Tabs v-model="tab" :tabs="tabs" />
 
-      <div v-if="tab === 'overview'" class="grid gap-4 lg:grid-cols-2">
+      <div v-if="tab === 'overview'" class="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card title="Specification" :subtitle="dev.data.value.observed_spec ? 'Observed on the worker' : 'Requested (not yet observed)'">
-          <dl v-if="spec" class="grid grid-cols-2 gap-y-1.5 text-sm">
+          <dl v-if="spec" class="grid grid-cols-2 gap-x-2 gap-y-1.5 text-sm [&_dd]:min-w-0 [&_dd]:break-words">
             <dt class="text-muted">Profile</dt><dd>{{ dev.data.value.profile_name }}</dd>
             <dt class="text-muted">Image</dt><dd>{{ dev.data.value.image_name }}</dd>
             <dt class="text-muted">CPU</dt><dd>{{ spec.cpu_cores }} vCPU</dd>
@@ -221,18 +221,20 @@ const cameraText = (p: { camera_back: string; camera_front: string }) =>
         <ConditionsCard :device="dev.data.value" :can-operate="s.can('device.operate')" class="lg:col-span-2" @changed="dev.reload(true)" />
         <Card title="Recent operations" class="lg:col-span-2">
           <StateView :empty="!dev.data.value.recent_operations?.length" empty-text="No operations yet">
-            <table>
-              <thead><tr><th>Kind</th><th>Status</th><th>Error</th><th>Created</th><th>Finished</th></tr></thead>
-              <tbody>
-                <tr v-for="o in dev.data.value.recent_operations" :key="o.id">
-                  <td class="font-mono text-xs">{{ o.kind }}</td>
-                  <td><Badge :state="o.status" /></td>
-                  <td class="max-w-80 text-xs text-danger">{{ o.error_code ? `${o.error_code}: ${o.error_message}` : '' }}</td>
-                  <td class="text-xs text-muted">{{ relTime(o.created_at) }}</td>
-                  <td class="text-xs text-muted">{{ relTime(o.finished_at) }}</td>
-                </tr>
-              </tbody>
-            </table>
+            <div class="overflow-x-auto">
+              <table>
+                <thead><tr><th>Kind</th><th>Status</th><th>Error</th><th>Created</th><th>Finished</th></tr></thead>
+                <tbody>
+                  <tr v-for="o in dev.data.value.recent_operations" :key="o.id">
+                    <td class="font-mono text-xs">{{ o.kind }}</td>
+                    <td><Badge :state="o.status" /></td>
+                    <td class="max-w-80 text-xs text-danger">{{ o.error_code ? `${o.error_code}: ${o.error_message}` : '' }}</td>
+                    <td class="text-xs text-muted">{{ relTime(o.created_at) }}</td>
+                    <td class="text-xs text-muted">{{ relTime(o.finished_at) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </StateView>
         </Card>
       </div>
@@ -254,23 +256,25 @@ const cameraText = (p: { camera_back: string; camera_front: string }) =>
         </Card>
         <Card title="Installed apps">
           <StateView :loading="apps.loading.value" :error="apps.error.value" :empty="!apps.data.value?.items.length" empty-text="No apps installed through DroidFleet" @retry="apps.reload()">
-            <table>
-              <thead><tr><th>Package</th><th>Version</th><th>Status</th><th>SHA-256</th><th></th></tr></thead>
-              <tbody>
-                <tr v-for="a in apps.data.value?.items" :key="a.app_id">
-                  <td class="font-mono text-xs">{{ a.package_name }}</td>
-                  <td>{{ a.version_name }}</td>
-                  <td><Badge :state="a.status" /><div v-if="a.error" class="text-xs text-danger">{{ a.error }}</div></td>
-                  <td class="font-mono text-xs text-muted">{{ a.sha256.slice(0, 12) }}…</td>
-                  <td class="whitespace-nowrap text-right">
-                    <template v-if="s.can('device.operate') && a.status === 'installed'">
-                      <Button size="sm" :disabled="dev.data.value.state !== 'running'" @click="appAction.run(a.app_id, 'launch')">Launch</Button>
-                      <Button size="sm" variant="ghost" :disabled="dev.data.value.state !== 'running'" @click="appAction.run(a.app_id, 'stop')">Stop</Button>
-                    </template>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <div class="overflow-x-auto">
+              <table>
+                <thead><tr><th>Package</th><th>Version</th><th>Status</th><th>SHA-256</th><th></th></tr></thead>
+                <tbody>
+                  <tr v-for="a in apps.data.value?.items" :key="a.app_id">
+                    <td class="font-mono text-xs">{{ a.package_name }}</td>
+                    <td>{{ a.version_name }}</td>
+                    <td><Badge :state="a.status" /><div v-if="a.error" class="text-xs text-danger">{{ a.error }}</div></td>
+                    <td class="font-mono text-xs text-muted">{{ a.sha256.slice(0, 12) }}…</td>
+                    <td class="whitespace-nowrap text-right">
+                      <template v-if="s.can('device.operate') && a.status === 'installed'">
+                        <Button size="sm" :disabled="dev.data.value.state !== 'running'" @click="appAction.run(a.app_id, 'launch')">Launch</Button>
+                        <Button size="sm" variant="ghost" :disabled="dev.data.value.state !== 'running'" @click="appAction.run(a.app_id, 'stop')">Stop</Button>
+                      </template>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </StateView>
           <ErrorText :error="appAction.error.value" class="mt-2" />
         </Card>

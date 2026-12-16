@@ -52,7 +52,7 @@ const remove = useAction(async (sc: Schedule) => {
     <Button v-if="s.can('workflow.edit')" variant="primary" @click="show = true">New schedule</Button>
   </PageHeader>
   <ErrorText :error="toggle.error.value ?? remove.error.value" class="mb-2" />
-  <div class="rounded-lg border border-line bg-panel">
+  <div class="overflow-x-auto rounded-lg border border-line bg-panel">
     <StateView :loading="list.loading.value" :error="list.error.value" :empty="!list.data.value?.items.length" empty-text="No schedules" @retry="list.reload()">
       <table>
         <thead><tr><th>Name</th><th>Workflow</th><th>Cron</th><th>Target</th><th>Next</th><th>Last</th><th>Status</th><th></th></tr></thead>

@@ -30,7 +30,7 @@ function prev() {
 
 <template>
   <PageHeader title="Runs" description="Workflow executions. Each run pins an immutable workflow version." />
-  <div class="rounded-lg border border-line bg-panel">
+  <div class="overflow-x-auto rounded-lg border border-line bg-panel">
     <StateView :loading="list.loading.value" :error="list.error.value" :empty="!list.data.value?.items.length" empty-text="No runs yet" empty-hint="Publish a workflow and start a run." @retry="list.reload()">
       <table>
         <thead><tr><th>Run</th><th>Workflow</th><th>Status</th><th>Devices</th><th>Trigger</th><th>Started</th><th>Duration</th></tr></thead>
