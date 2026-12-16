@@ -32,6 +32,10 @@ watch(
     for (const i of props.inputs) values[i.name] = i.default === undefined || i.default === null ? '' : String(i.default)
     try {
       devices.value = (await api.get<Page<Device>>('/devices?limit=200')).items
+      // With one device, or one running device, it is the obvious target: pick it.
+      const running = usable.value.filter((d) => d.state === 'running')
+      const only = usable.value.length === 1 ? usable.value : running.length === 1 ? running : []
+      picked.value = new Set(only.map((d) => d.id))
     } catch (e) {
       error.value = e
     }
@@ -39,6 +43,11 @@ watch(
 )
 
 const usable = computed(() => devices.value.filter((d) => !d.quarantined))
+// Why Start run is not possible yet ('' when it is).
+const notReady = computed(() => {
+  if (targetMode.value === 'devices') return picked.value.size ? '' : usable.value.length ? 'Pick at least one device.' : 'Create a device first.'
+  return labels.value.trim() ? '' : 'Enter at least one label.'
+})
 function toggle(id: string) {
   const n = new Set(picked.value)
   if (n.has(id)) n.delete(id)
@@ -121,8 +130,9 @@ async function submit() {
     </div>
     <ErrorText :error="error" />
     <template #footer>
+      <span v-if="notReady" class="mr-auto text-xs text-muted" data-testid="run-not-ready">{{ notReady }}</span>
       <Button @click="emit('close')">Cancel</Button>
-      <Button variant="primary" :loading="busy" @click="submit">Start run</Button>
+      <Button variant="primary" :loading="busy" :disabled="!!notReady" @click="submit">Start run</Button>
     </template>
   </Modal>
 </template>
