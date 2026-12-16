@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { api } from '@/api/client'
-import type { App, HardwarePreset, Image, Integration, Profile, SecretRef, Worker } from '@/api/types'
+import type { App, HardwarePreset, Image, Integration, Profile, SecretRef } from '@/api/types'
 import { useSession } from '@/stores/session'
 import { useAction, useResource } from '@/composables/useResource'
 import { toast } from '@/composables/toast'
@@ -14,6 +14,7 @@ import Tabs from '@/components/ui/Tabs.vue'
 import Modal from '@/components/ui/Modal.vue'
 import StateView from '@/components/ui/StateView.vue'
 import ErrorText from '@/components/ui/ErrorText.vue'
+import TemplateDialog from '@/components/catalog/TemplateDialog.vue'
 
 interface Snapshot {
   id: string
@@ -27,7 +28,7 @@ interface Snapshot {
 const s = useSession()
 const tab = ref('profiles')
 const tabs = [
-  { id: 'profiles', label: 'Device profiles' },
+  { id: 'profiles', label: 'Hardware templates' },
   { id: 'images', label: 'Android images' },
   { id: 'apps', label: 'Apps' },
   { id: 'snapshots', label: 'Snapshots' },
@@ -43,36 +44,35 @@ const secrets = useResource(() => api.get<{ items: SecretRef[] }>('/secrets'))
 const integrations = useResource(() => api.get<{ items: Integration[] }>('/integrations'))
 const snapshots = useResource(() => api.get<{ items: Snapshot[] }>('/snapshots'), { pollMs: 5000 })
 
-// Profiles
-const showProfile = ref(false)
-const pf = reactive({ preset: '', name: '', cpu_cores: 2, ram_mb: 2048, disk_gb: 8, width: 1080, height: 2340, dpi: 420, abi: 'x86_64' })
+// Hardware templates
+const tpl = reactive<{ open: boolean; mode: 'new' | 'edit' | 'duplicate'; source: Profile | null }>({ open: false, mode: 'new', source: null })
+const openTemplate = (mode: 'new' | 'edit' | 'duplicate', source: Profile | null = null) => Object.assign(tpl, { open: true, mode, source })
 const presetName = (id?: string) => presets.data.value?.items.find((p) => p.id === id)?.name
-const selectedPreset = () => presets.data.value?.items.find((p) => p.id === pf.preset)
-// Choosing a class fills in its hardware (and its id as the name, unless one was typed).
-function applyPreset() {
-  const p = selectedPreset()
-  if (!p) return
-  if (!pf.name || presets.data.value?.items.some((x) => x.id === pf.name)) pf.name = p.id
-  Object.assign(pf, { cpu_cores: p.cpu_cores, ram_mb: p.ram_mb, disk_gb: p.disk_gb, width: p.width, height: p.height, dpi: p.dpi })
+async function templateSaved(p: Profile) {
+  tpl.open = false
+  toast(tpl.mode === 'edit' ? `Template ${p.name} saved` : `Template ${p.name} created`)
+  await profiles.reload(true)
 }
-async function openProfile() {
-  showProfile.value = true
-  // New profiles default to the ABI the workers run natively (in the desktop app, this computer's CPU).
-  const w = await api.get<{ items: Worker[] }>('/workers').catch(() => null)
-  const arch = w?.items.find((x) => x.status === 'online')?.arch
-  if (arch === 'arm64') pf.abi = 'arm64-v8a'
-  else if (arch === 'amd64') pf.abi = 'x86_64'
-}
-const createProfile = useAction(async () => {
-  await api.post('/profiles', { ...pf })
-  showProfile.value = false
-  toast('Profile created')
+const setDefault = useAction(async (p: Profile) => {
+  await api.post(`/profiles/${p.id}/default`, {})
+  toast(`New devices now start from ${p.name}`)
+  await profiles.reload(true)
+})
+const resetTemplate = useAction(async (p: Profile) => {
+  await api.post(`/profiles/${p.id}/reset`, {})
+  toast(`${p.name} is back to ${presetName(p.preset) ?? 'its preset'}`)
   await profiles.reload(true)
 })
 const delProfile = useAction(async (p: Profile) => {
   await api.del(`/profiles/${p.id}`)
   await profiles.reload(true)
 })
+// Reset is offered only when a preset-made template no longer matches its preset.
+function differsFromPreset(p: Profile): boolean {
+  const pre = presets.data.value?.items.find((x) => x.id === p.preset)
+  return !!pre && (['cpu_cores', 'ram_mb', 'disk_gb', 'width', 'height', 'dpi'] as const).some((k) => p[k] !== pre[k])
+}
+const ramText = (mb: number) => (mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb} MB`)
 
 // Images
 const showImage = ref(false)
@@ -162,20 +162,38 @@ const clone = useAction(async () => {
   <PageHeader title="Catalog" description="Approved building blocks for devices and workflows." />
   <Tabs v-model="tab" :tabs="tabs" />
 
-  <Card v-if="tab === 'profiles'" title="Device profiles" subtitle="Hardware a device gets: screen, memory, CPUs and storage. The Android version comes from the image.">
-    <template #actions><Button v-if="s.can('catalog.manage')" size="sm" variant="primary" @click="openProfile()">New profile</Button></template>
+  <Card
+    v-if="tab === 'profiles'"
+    title="Hardware templates"
+    subtitle="The hardware a new device gets: screen, memory, CPUs and storage. The Android version comes from the image."
+  >
+    <template #actions><Button v-if="s.can('catalog.manage')" size="sm" variant="primary" @click="openTemplate('new')">New template</Button></template>
     <StateView :loading="profiles.loading.value" :error="profiles.error.value" :empty="!profiles.data.value?.items.length" @retry="profiles.reload()">
-      <table>
-        <thead><tr><th>Name</th><th>Class</th><th>CPU</th><th>RAM</th><th>Disk</th><th>Screen</th><th>ABI</th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="p in profiles.data.value?.items" :key="p.id">
-            <td class="font-medium">{{ p.name }}</td><td class="text-muted">{{ presetName(p.preset) ?? 'Custom' }}</td><td>{{ p.cpu_cores }}</td><td>{{ p.ram_mb }} MB</td><td>{{ p.disk_gb }} GB</td>
-            <td>{{ p.width }}×{{ p.height }} @{{ p.dpi }}</td><td>{{ p.abi }}</td>
-            <td class="text-right"><Button v-if="s.can('catalog.manage')" size="sm" variant="ghost" @click="delProfile.run(p)">Delete</Button></td>
-          </tr>
-        </tbody>
-      </table>
-      <ErrorText :error="delProfile.error.value" />
+      <div class="overflow-x-auto">
+        <table data-testid="templates">
+          <thead><tr><th>Name</th><th>Class</th><th>CPU</th><th>RAM</th><th>Storage</th><th>Screen</th><th>ABI</th><th>Devices</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="p in profiles.data.value?.items" :key="p.id">
+              <td class="whitespace-nowrap font-medium">
+                {{ p.name }} <Badge v-if="p.is_default" tone="info" data-testid="default-template">default</Badge>
+              </td>
+              <td class="text-muted">{{ presetName(p.preset) ?? 'Custom' }}</td>
+              <td class="whitespace-nowrap">{{ p.cpu_cores }}</td><td class="whitespace-nowrap">{{ ramText(p.ram_mb) }}</td><td class="whitespace-nowrap">{{ p.disk_gb }} GB</td>
+              <td class="whitespace-nowrap">{{ p.width }}×{{ p.height }} @{{ p.dpi }}</td><td class="whitespace-nowrap">{{ p.abi }}</td><td>{{ p.device_count ?? 0 }}</td>
+              <td class="whitespace-nowrap text-right">
+                <template v-if="s.can('catalog.manage')">
+                  <Button size="sm" variant="ghost" @click="openTemplate('edit', p)">Edit</Button>
+                  <Button size="sm" variant="ghost" @click="openTemplate('duplicate', p)">Duplicate</Button>
+                  <Button v-if="!p.is_default" size="sm" variant="ghost" @click="setDefault.run(p)">Set default</Button>
+                  <Button v-if="differsFromPreset(p)" size="sm" variant="ghost" :title="`Back to ${presetName(p.preset)}`" @click="resetTemplate.run(p)">Reset</Button>
+                  <Button size="sm" variant="ghost" :disabled="!!p.device_count" :title="p.device_count ? 'Used by devices' : ''" @click="delProfile.run(p)">Delete</Button>
+                </template>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <ErrorText :error="delProfile.error.value ?? setDefault.error.value ?? resetTemplate.error.value" />
     </StateView>
   </Card>
 
@@ -263,28 +281,14 @@ const clone = useAction(async () => {
   </Card>
 
   <!-- Dialogs -->
-  <Modal :open="showProfile" title="New device profile" @close="showProfile = false">
-    <form id="pf" class="grid grid-cols-2 gap-3" @submit.prevent="createProfile.run()">
-      <div class="col-span-2 space-y-1">
-        <label for="pf-preset">Start from</label>
-        <select id="pf-preset" v-model="pf.preset" class="w-full" @change="applyPreset()">
-          <option value="">Custom</option>
-          <option v-for="p in presets.data.value?.items" :key="p.id" :value="p.id">{{ p.name }}</option>
-        </select>
-        <p class="text-xs text-muted">{{ selectedPreset()?.description ?? 'Set every value yourself.' }} Classes describe hardware only, never a real make or model.</p>
-      </div>
-      <div class="col-span-2 space-y-1"><label for="pf-name">Name</label><input id="pf-name" v-model="pf.name" required class="w-full" /></div>
-      <div class="space-y-1"><label for="pf-cpu">vCPU</label><input id="pf-cpu" v-model.number="pf.cpu_cores" type="number" min="1" max="16" class="w-full" /></div>
-      <div class="space-y-1"><label for="pf-ram">RAM (MB)</label><input id="pf-ram" v-model.number="pf.ram_mb" type="number" min="512" max="16384" class="w-full" /></div>
-      <div class="space-y-1"><label for="pf-disk">Disk (GB)</label><input id="pf-disk" v-model.number="pf.disk_gb" type="number" min="2" max="128" class="w-full" /></div>
-      <div class="space-y-1"><label for="pf-dpi">DPI</label><input id="pf-dpi" v-model.number="pf.dpi" type="number" min="120" max="640" class="w-full" /></div>
-      <div class="space-y-1"><label for="pf-w">Width</label><input id="pf-w" v-model.number="pf.width" type="number" class="w-full" /></div>
-      <div class="space-y-1"><label for="pf-h">Height</label><input id="pf-h" v-model.number="pf.height" type="number" class="w-full" /></div>
-      <div class="space-y-1"><label for="pf-abi">ABI</label><select id="pf-abi" v-model="pf.abi" class="w-full"><option>x86_64</option><option>arm64-v8a</option></select></div>
-      <ErrorText :error="createProfile.error.value" class="col-span-2" />
-    </form>
-    <template #footer><Button @click="showProfile = false">Cancel</Button><Button type="submit" form="pf" variant="primary" :loading="createProfile.busy.value">Create</Button></template>
-  </Modal>
+  <TemplateDialog
+    :open="tpl.open"
+    :mode="tpl.mode"
+    :source="tpl.source"
+    :presets="presets.data.value?.items ?? []"
+    @close="tpl.open = false"
+    @saved="templateSaved"
+  />
 
   <Modal :open="showImage" title="Register Android image" @close="showImage = false">
     <form id="im" class="space-y-3" @submit.prevent="createImage.run()">

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Image } from '@/api/types'
-import { availability, canRun, defaultImage, notEnforced, profileFit } from './availability'
+import { availability, canRun, defaultImage, fitByEngine, notEnforced, profileFit } from './availability'
 
 const img = (name: string, engine: string, abi: string, approved = true): Image =>
   ({ id: name, name, engine, abi, approved, source_ref: '', android_version: '15', license_note: null }) as Image
@@ -80,6 +80,15 @@ describe('profileFit', () => {
   it('rejects an ABI no engine runs and is permissive when workers are unknown', () => {
     expect(profileFit(shape(2, 2048, 720, 1600, 'x86_64'), mac, 'avd')).toBe('x86_64 not supported')
     expect(profileFit(shape(64, 999999, 9000, 9000), null, 'avd')).toBe('')
+  })
+
+  it('checks a shape against every supported engine', () => {
+    expect(fitByEngine(shape(6, 4096, 1080, 2400), mac)).toEqual([
+      { engine: 'avd', problem: 'needs 6 vCPUs, at most 4' },
+      { engine: 'mock', problem: '' },
+      { engine: 'redroid', problem: 'needs 6 vCPUs, at most 4' },
+    ])
+    expect(fitByEngine(shape(2, 2048, 720, 1600), null)).toEqual([])
   })
 
   it('reports dimensions an engine does not enforce', () => {

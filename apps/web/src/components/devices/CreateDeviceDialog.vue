@@ -43,9 +43,10 @@ watch(
       images.value = i.items
       workers.value = w ? w.items : null
       avail.value = w ? availability(w.items) : null
-      // The common mid-range phone by default, else the first profile something here can run.
+      // The workspace's default template if something here can run it, else the mid-range phone, else the
+      // first template that runs.
       const usable = p.items.filter((x) => !profileFit(x, workers.value))
-      profileId.value ||= (usable.find((x) => x.preset === 'phone-mid') ?? usable[0] ?? p.items[0])?.id ?? ''
+      profileId.value ||= (usable.find((x) => x.is_default) ?? usable.find((x) => x.preset === 'phone-mid') ?? usable[0] ?? p.items[0])?.id ?? ''
       pickCompatibleImage()
     } catch (e) {
       error.value = e
@@ -80,7 +81,7 @@ const unenforced = computed(() => notEnforced(selectedImage.value?.engine, selec
 function profileLabel(p: Profile): string {
   const why = profileFit(p, workers.value)
   const gb = p.ram_mb % 1024 === 0 ? `${p.ram_mb / 1024} GB` : `${p.ram_mb} MB`
-  return `${p.name} — ${p.cpu_cores} vCPU, ${gb}, ${p.width}×${p.height}, ${p.abi}` + (why ? ` — ${s.localMode ? "this computer can't run it" : 'no worker can run it'}: ${why}` : '')
+  return `${p.name}${p.is_default ? ' (default)' : ''} — ${p.cpu_cores} vCPU, ${gb}, ${p.width}×${p.height}, ${p.abi}` + (why ? ` — ${s.localMode ? "this computer can't run it" : 'no worker can run it'}: ${why}` : '')
 }
 const abiMismatch = computed(() => selectedImage.value && selectedProfile.value && selectedImage.value.abi !== selectedProfile.value.abi)
 
@@ -115,10 +116,14 @@ async function submit() {
       <Field label="Name" for="dev-name" hint="Letters, digits, dot, dash, underscore.">
         <input id="dev-name" v-model="name" required maxlength="64" class="w-full" />
       </Field>
-      <Field label="Profile" for="dev-profile">
+      <Field label="Hardware template" for="dev-profile">
         <select id="dev-profile" v-model="profileId" class="w-full" required>
           <option v-for="p in profiles" :key="p.id" :value="p.id" :disabled="!!profileFit(p, workers)">{{ profileLabel(p) }}</option>
         </select>
+        <p class="mt-1 text-xs text-muted">
+          Screen, memory, CPUs and storage of the new device.
+          <RouterLink to="/catalog" class="text-brand underline" @click="emit('close')">Edit templates</RouterLink>
+        </p>
       </Field>
       <Field label="Android image" for="dev-image" hint="Only approved images can be used. Approve images in Catalog.">
         <select id="dev-image" v-model="imageId" class="w-full" required>
@@ -131,7 +136,7 @@ async function submit() {
       </p>
       <p v-if="abiMismatch" class="text-xs text-warn">Profile and image ABIs differ; placement will reject this combination.</p>
       <p v-else-if="profileProblem" class="text-xs text-warn" data-testid="profile-too-big">
-        The {{ selectedImage?.engine }} engine cannot give this profile: {{ profileProblem }}. Pick a smaller profile.
+        The {{ selectedImage?.engine }} engine cannot give this template: {{ profileProblem }}. Pick a smaller template.
       </p>
       <p v-if="unenforced.length" class="text-xs text-muted" data-testid="profile-not-enforced">
         The {{ selectedImage?.engine }} engine does not limit {{ unenforced.join(', ') }}: the device gets what the host has.
