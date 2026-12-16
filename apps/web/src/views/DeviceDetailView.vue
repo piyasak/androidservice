@@ -99,6 +99,16 @@ const installable = computed(() => (catalog.data.value?.items ?? []).filter((a) 
 
 // Snapshots
 const snapName = ref('')
+// Why this device cannot be snapshotted right now ('' when it can).
+const snapshotBlocked = computed(() => {
+  const d = dev.data.value
+  if (!d) return ''
+  if (d.engine === 'redroid') return 'Redroid cannot take snapshots yet.'
+  if (d.secrets_used)
+    return 'This device has typed a workflow secret, so it cannot become a template: every clone would get a copy. Create a new device for templates and keep secrets off it.'
+  if (d.state !== 'stopped') return 'Stop the device first: a snapshot is taken from a stopped device.'
+  return ''
+})
 const snapshot = useAction(async () => {
   await api.post(`/devices/${props.id}/snapshots`, { name: snapName.value })
   toast('Snapshot requested')
@@ -270,11 +280,11 @@ const cameraText = (p: { camera_back: string; camera_front: string }) =>
         <form v-if="s.can('device.manage')" class="flex flex-wrap gap-2" @submit.prevent="snapshot.run()">
           <label for="snap-name" class="sr-only">Snapshot name</label>
           <input id="snap-name" v-model="snapName" required placeholder="baseline-2026-12" class="min-w-64" />
-          <Button type="submit" variant="primary" :loading="snapshot.busy.value" :disabled="dev.data.value.state !== 'stopped' || dev.data.value.secrets_used">Take snapshot</Button>
+          <Button type="submit" variant="primary" :loading="snapshot.busy.value" :disabled="!!snapshotBlocked">Take snapshot</Button>
         </form>
+        <p v-if="snapshotBlocked" class="mt-2 rounded-md bg-surface px-3 py-2 text-sm" data-testid="snapshot-blocked">{{ snapshotBlocked }}</p>
         <p class="mt-2 text-xs text-muted">
-          Snapshot/restore depends on the engine. Mock supports it; Redroid does not in this build (the API returns <span class="font-mono">unsupported</span>). Clone from
-          snapshots on the Catalog page.
+          Snapshots work on real Android (emulator) and the simulated engine, not yet on Redroid. Make clones from a snapshot on the Catalog page.
         </p>
         <ErrorText :error="snapshot.error.value" class="mt-2" />
       </Card>
