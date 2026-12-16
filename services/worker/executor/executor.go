@@ -101,6 +101,26 @@ func (e *Executor) Run(ctx context.Context) error {
 	return nil
 }
 
+// conditionsOf turns a condition node's (validated) parameters into the change it makes.
+func conditionsOf(n workflow.Node) adapters.Conditions {
+	var c adapters.Conditions
+	switch n.Type {
+	case "set_network":
+		c.Network, _ = n.Params["profile"].(string)
+	case "set_battery":
+		level, _ := toInt(n.Params["level"])
+		charging, _ := n.Params["charging"].(bool)
+		c.Battery = &adapters.BatteryCondition{Level: level, Charging: charging}
+	case "set_location":
+		lat, _ := workflow.AsNumber(n.Params["lat"])
+		lon, _ := workflow.AsNumber(n.Params["lon"])
+		c.Location = &adapters.Location{Lat: lat, Lon: lon}
+	case "rotate":
+		c.Orientation, _ = n.Params["orientation"].(string)
+	}
+	return c
+}
+
 func toInt(v any) (int, bool) {
 	switch x := v.(type) {
 	case float64:
@@ -226,6 +246,13 @@ func (e *Executor) exec(ctx context.Context, n workflow.Node, attempt int) (labe
 	label = "next"
 	out = map[string]any{}
 	switch n.Type {
+	case "set_network", "set_battery", "set_location", "rotate":
+		cr, ok := e.RT.(adapters.Conditioner)
+		if !ok {
+			return label, nil, "", adapters.Unsupported(e.RT.Engine(), n.Type, "this engine cannot change device conditions")
+		}
+		c := conditionsOf(n)
+		return label, map[string]any{"set": c.Dimensions()}, "", cr.SetConditions(ctx, e.DeviceID, c)
 	case "device_start":
 		o, err := e.RT.Start(ctx, e.DeviceID)
 		return label, map[string]any{"state": o.State}, "", err

@@ -144,3 +144,25 @@ func TestNodeSpecsCoverCatalogue(t *testing.T) {
 		}
 	}
 }
+
+func TestConditionSteps(t *testing.T) {
+	g := Graph{SchemaVersion: 1, Nodes: []Node{{ID: "t", Type: "trigger_manual"},
+		{ID: "n", Type: "set_network", Params: map[string]any{"profile": "3g"}},
+		{ID: "b", Type: "set_battery", Params: map[string]any{"level": float64(15), "charging": false}},
+		{ID: "l", Type: "set_location", Params: map[string]any{"lat": 13.7563, "lon": 100.5018}},
+		{ID: "r", Type: "rotate", Params: map[string]any{"orientation": "landscape"}}},
+		Edges: []Edge{{From: "t", To: "n"}, {From: "n", To: "b"}, {From: "b", To: "l"}, {From: "l", To: "r"}}}
+	if issues := Validate(g); len(issues) != 0 {
+		t.Fatal(issues)
+	}
+	g.Nodes[1].Params["profile"] = "5g"
+	expect(t, g, "must be one of")
+	g.Nodes[1].Params["profile"] = "3g"
+	g.Nodes[3].Params["lat"] = 91.5
+	expect(t, g, "lat must be between -90 and 90")
+	g.Nodes[3].Params["lat"] = "north"
+	expect(t, g, "lat must be a number")
+	g.Nodes[3].Params["lat"] = 1.0
+	g.Nodes[2].Params["level"] = float64(150)
+	expect(t, g, "level must be between 0 and 100")
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -91,6 +92,7 @@ const (
 	kBool
 	kSelector
 	kEnum
+	kNumber // decimal, within min..max
 )
 
 type param struct {
@@ -147,6 +149,12 @@ var specs = map[string]nodeSpec{
 	"human_approval": {labels: []string{"approved", "rejected"}, idempotent: true, params: []param{{name: "message", k: kString, required: true, maxLen: 500, allowTpl: true},
 		{name: "timeout_ms", k: kInt, min: 1000, max: MaxApprovalMS}}},
 	"report": {labels: next, idempotent: true, params: []param{{name: "message", k: kString, required: true, maxLen: 1000, allowTpl: true}}},
+	// Device conditions (adapters.Conditions); the engine must list the condition in its capabilities.
+	"set_network": {labels: next, idempotent: true, params: []param{{name: "profile", k: kEnum, required: true, enum: []string{"full", "lte", "3g", "edge", "offline"}}}},
+	"set_battery": {labels: next, idempotent: true, params: []param{{name: "level", k: kInt, required: true, min: 0, max: 100}, {name: "charging", k: kBool}}},
+	"set_location": {labels: next, idempotent: true, params: []param{{name: "lat", k: kNumber, required: true, min: -90, max: 90},
+		{name: "lon", k: kNumber, required: true, min: -180, max: 180}}},
+	"rotate": {labels: next, idempotent: true, params: []param{{name: "orientation", k: kEnum, required: true, enum: []string{"portrait", "landscape"}}}},
 }
 
 // NodeTypes returns the catalogue of node type names (sorted).
@@ -221,6 +229,22 @@ func Checksum(g Graph) string {
 	b, _ := json.Marshal(g)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
+}
+
+// AsNumber reads a decimal parameter value (JSON numbers decode as float64).
+func AsNumber(v any) (float64, bool) { return asNumber(v) }
+
+func asNumber(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, !math.IsNaN(x) && !math.IsInf(x, 0)
+	case int:
+		return float64(x), true
+	case json.Number:
+		f, err := x.Float64()
+		return f, err == nil
+	}
+	return 0, false
 }
 
 func asInt(v any) (int, bool) {
@@ -332,6 +356,13 @@ func validate(g Graph) []Issue {
 				if !ok {
 					add(n.ID, p.name, "must be an integer")
 				} else if i < p.min || i > p.max {
+					add(n.ID, p.name, "must be between %d and %d", p.min, p.max)
+				}
+			case kNumber:
+				f, ok := asNumber(v)
+				if !ok {
+					add(n.ID, p.name, "must be a number")
+				} else if f < float64(p.min) || f > float64(p.max) {
 					add(n.ID, p.name, "must be between %d and %d", p.min, p.max)
 				}
 			case kBool:
@@ -631,7 +662,7 @@ type NodeSpec struct {
 	Params     []ParamSpec `json:"params"`
 }
 
-var kindNames = map[kind]string{kString: "string", kInt: "int", kBool: "bool", kSelector: "selector", kEnum: "enum"}
+var kindNames = map[kind]string{kString: "string", kInt: "int", kBool: "bool", kSelector: "selector", kEnum: "enum", kNumber: "number"}
 
 // NodeSpecs returns the full catalogue sorted by type.
 func NodeSpecs() []NodeSpec {
