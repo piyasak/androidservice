@@ -154,7 +154,7 @@ function created(d: Device) {
     >
       <template #empty-action>
         <Button v-if="filtered" size="sm" @click="clearFilters">Clear filters</Button>
-        <Button v-else-if="s.can('device.manage')" variant="primary" @click="showCreate = true">Create device</Button>
+        <Button v-else-if="s.can('device.manage')" variant="primary" @click="showCreate = true">Create your first device</Button>
       </template>
       <table>
         <thead>
