@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readyToInstall, setupPercent, type SetupLicense } from './desktop'
+import { readyToInstall, setupPercent, shortPath, type SetupLicense } from './desktop'
 
 const lic = (id: string, accepted = false): SetupLicense => ({ id, text: 't', sha256: 'h', accepted })
 
@@ -18,5 +18,14 @@ describe('android setup helpers', () => {
     expect(readyToInstall(ls, { a: true, b: false })).toBe(false)
     expect(readyToInstall(ls, { a: true, b: true })).toBe(true)
     expect(readyToInstall([lic('c', true)], {})).toBe(true)
+  })
+})
+
+describe('shortPath', () => {
+  it('shows the home folder as ~', () => {
+    expect(shortPath('/Users/someone/Library/Android/sdk')).toBe('~/Library/Android/sdk')
+    expect(shortPath('/home/someone/Android/Sdk')).toBe('~/Android/Sdk')
+    expect(shortPath('C:\\Users\\someone\\AppData\\Local\\Android\\Sdk')).toBe('~\\AppData\\Local\\Android\\Sdk')
+    expect(shortPath('/opt/android-sdk')).toBe('/opt/android-sdk')
   })
 })

@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useSession } from '@/stores/session'
-import { androidSetup, setupSkipped } from '@/api/desktop'
+import { androidSetup, markSetupPrompted, setupPrompted, setupSkipped } from '@/api/desktop'
+import { clearOnNavigate } from '@/composables/toast'
 
 const routes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { public: true } },
@@ -24,19 +25,25 @@ const routes: RouteRecordRaw[] = [
 
 export const router = createRouter({ history: createWebHistory(), routes })
 
-// Desktop first launch: once per app start, open Android setup if real Android is not installed yet and the
-// owner has not chosen "Skip for now". A failed check never blocks navigation.
+// Desktop first launch: open Android setup by itself once, if real Android is not installed yet and the owner
+// has not chosen "Skip for now". Later launches show a banner on Devices instead. A failed check never blocks.
 let setupChecked = false
 async function needsAndroidSetup(): Promise<boolean> {
-  if (setupChecked || setupSkipped()) return false
+  if (setupChecked || setupSkipped() || setupPrompted()) return false
   setupChecked = true
   try {
     const st = await androidSetup.status()
-    return st.state === 'needs_setup' || st.state === 'unavailable' || st.state === 'installing'
+    const needed = st.state === 'needs_setup' || st.state === 'unavailable' || st.state === 'installing'
+    if (needed) markSetupPrompted()
+    return needed
   } catch {
     return false
   }
 }
+
+router.afterEach((to, from) => {
+  if (to.path !== from.path) clearOnNavigate()
+})
 
 router.beforeEach(async (to) => {
   const s = useSession()

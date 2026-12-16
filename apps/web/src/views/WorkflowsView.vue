@@ -29,7 +29,7 @@ const create = useAction(async () => {
   <PageHeader title="Workflows" description="Versioned automation graphs. Publish to run; published versions are immutable.">
     <Button v-if="s.can('workflow.edit')" variant="primary" @click="show = true">New workflow</Button>
   </PageHeader>
-  <div class="rounded-lg border border-line bg-panel">
+  <div class="overflow-x-auto rounded-lg border border-line bg-panel">
     <StateView :loading="list.loading.value" :error="list.error.value" :empty="!list.data.value?.items.length" empty-text="No workflows" empty-hint="Create one, or record one from a device's Live tab." @retry="list.reload()">
       <table>
         <thead><tr><th>Name</th><th>Latest</th><th>Published</th><th>Updated</th></tr></thead>

@@ -273,6 +273,24 @@ Evidence:
   - clearing on stop
 - `make web-test` passes.
 
+First-run UI fixes, round 3 (2026-12-16): the eight findings still open from the round-2 UI map.
+
+| Finding | Fix |
+|---|---|
+| 3 | an empty Devices list says "No devices yet" with a Create device button; "No devices match" only with filters |
+| 5 | Take snapshot says why it is off (a secret was typed, not stopped, Redroid) |
+| 6 | the Run dialog picks the only device, and Start run says why it is off |
+| 7 | the Live tab starts watching by itself; transport details moved to a tooltip |
+| 8 | Android setup opens by itself only once, then shows as a banner on Devices; licences fold and can be accepted once opened; the SDK path uses `~` |
+| 9 | info toasts clear when the page changes |
+| 10 | the menu shows the day-one pages first and the rest under "More"; Catalog shows whether each image runs here; Schedules picks a repeat and time; run steps say what happened |
+| — | Overview says "No device has started yet" instead of "slowest — · 0 starts" |
+
+Evidence:
+- `make web-test`: 48/48 tests pass.
+- `make desktop-web desktop-macos`, then `./scripts/desktop-selftest.sh` on the built app: `ok: true`, 9/9
+  steps. The binary is now `Contents/MacOS/DroidFleet`.
+
 ## Desktop app, ADR 0006 phase 1 (2026-12-10)
 Implemented on the owner's instruction before the §9 gate conditions were set. Phase 1 is mock-only: these
 results say nothing about Android Emulator performance.

@@ -14,7 +14,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Modal from '@/components/ui/Modal.vue'
 import StateView from '@/components/ui/StateView.vue'
 import ErrorText from '@/components/ui/ErrorText.vue'
-import { androidSetup } from '@/api/desktop'
+import { androidSetup, shortPath } from '@/api/desktop'
 
 interface Member {
   id: string
@@ -112,7 +112,7 @@ const remove = useAction(async (u: Member) => {
             : '…'
         }}</span>
       </p>
-      <p v-if="android.data.value" class="mt-1 text-xs text-muted">Android SDK: <code>{{ android.data.value.sdk_root }}</code></p>
+      <p v-if="android.data.value" class="mt-1 text-xs text-muted">Android SDK: <code :title="android.data.value.sdk_root">{{ shortPath(android.data.value.sdk_root) }}</code></p>
     </Card>
     <Card v-if="!s.localMode" title="Members">
       <template #actions><Button v-if="s.can('user.manage')" size="sm" variant="primary" @click="showAdd = true">Add member</Button></template>

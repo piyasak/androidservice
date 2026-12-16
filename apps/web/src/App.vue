@@ -15,14 +15,16 @@ const nav = [
   { to: '/workers', label: 'Workers', icon: '⚙', server: true },
   { to: '/workflows', label: 'Workflows', icon: '⇄' },
   { to: '/runs', label: 'Runs', icon: '▶' },
-  { to: '/schedules', label: 'Schedules', icon: '⏱' },
-  { to: '/catalog', label: 'Catalog', icon: '☰' },
-  { to: '/alerts', label: 'Alerts', icon: '!' },
-  { to: '/audit', label: 'Audit log', icon: '✎', perm: 'audit.read' },
-  { to: '/usage', label: 'Usage & plan', icon: '%', server: true },
+  // The entries above are the day-one path; the ones from here on (shown under "More") come later.
+  { to: '/schedules', label: 'Schedules', icon: '⏱', advanced: true },
+  { to: '/catalog', label: 'Catalog', icon: '☰', advanced: true },
+  { to: '/alerts', label: 'Alerts', icon: '!', advanced: true },
+  { to: '/audit', label: 'Audit log', icon: '✎', perm: 'audit.read', advanced: true },
+  { to: '/usage', label: 'Usage & plan', icon: '%', server: true, advanced: true },
   { to: '/settings', label: 'Settings', icon: '⚑' },
 ]
 const visibleNav = computed(() => nav.filter((n) => (!n.perm || s.can(n.perm)) && !(s.localMode && n.server)))
+const firstAdvanced = computed(() => visibleNav.value.find((n) => 'advanced' in n && n.advanced)?.to)
 const shell = computed(() => !route.meta.public)
 
 watch(
@@ -60,15 +62,16 @@ function isActive(to: string): boolean {
         </div>
       </div>
       <nav class="flex-1 space-y-0.5 px-2" aria-label="Main">
-        <RouterLink
-          v-for="n in visibleNav"
-          :key="n.to"
-          :to="n.to"
-          class="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm"
-          :class="isActive(n.to) ? 'bg-brand/10 font-medium text-brand' : 'text-fg hover:bg-surface'"
-        >
-          <span class="w-4 text-center text-muted" aria-hidden="true">{{ n.icon }}</span>{{ n.label }}
-        </RouterLink>
+        <template v-for="n in visibleNav" :key="n.to">
+          <div v-if="n.to === firstAdvanced" class="px-2.5 pb-1 pt-4 text-[11px] font-medium uppercase tracking-wide text-muted" data-testid="nav-advanced">More</div>
+          <RouterLink
+            :to="n.to"
+            class="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm"
+            :class="isActive(n.to) ? 'bg-brand/10 font-medium text-brand' : 'text-fg hover:bg-surface'"
+          >
+            <span class="w-4 text-center text-muted" aria-hidden="true">{{ n.icon }}</span>{{ n.label }}
+          </RouterLink>
+        </template>
       </nav>
       <div v-if="s.localMode" class="border-t border-line p-3 text-xs text-muted" data-testid="desktop-footer">
         <div class="font-medium text-fg">This computer</div>

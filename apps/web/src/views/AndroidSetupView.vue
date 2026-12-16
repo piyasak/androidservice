@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { androidSetup, readyToInstall, setupPercent, skipSetup, type AndroidSetup } from '@/api/desktop'
+import { androidSetup, readyToInstall, setupPercent, shortPath, skipSetup, type AndroidSetup } from '@/api/desktop'
 import { bytes } from '@/lib/format'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import Card from '@/components/ui/Card.vue'
@@ -14,6 +14,8 @@ const loadErr = ref<unknown>(null)
 const actionErr = ref<unknown>(null)
 const busy = ref(false)
 const ticked = reactive<Record<string, boolean>>({})
+// A licence can be accepted once it has been opened.
+const opened = reactive<Record<string, boolean>>({})
 let timer: ReturnType<typeof setTimeout> | undefined
 
 async function load() {
@@ -88,7 +90,7 @@ onBeforeUnmount(() => clearTimeout(timer))
     <Card v-else-if="st?.state === 'installed'" data-testid="setup-installed">
       <p class="text-sm"><span class="font-medium text-ok">Real Android is ready.</span> New devices can use the Android 15 image.</p>
       <p v-if="st.accel" class="mt-1 text-xs text-muted">Acceleration: {{ st.accel.message }}</p>
-      <p class="mt-1 text-xs text-muted">Android SDK: <code>{{ st.sdk_root }}</code></p>
+      <p class="mt-1 text-xs text-muted">Android SDK: <code :title="st.sdk_root">{{ shortPath(st.sdk_root) }}</code></p>
       <div class="mt-4 flex gap-2">
         <Button variant="primary" @click="router.push('/devices')">Create a device</Button>
         <Button @click="router.push('/')">Overview</Button>
@@ -128,15 +130,20 @@ onBeforeUnmount(() => clearTimeout(timer))
             <span class="tabular-nums text-muted">{{ bytes(p.size) }}</span>
           </li>
         </ul>
-        <p class="mt-2 text-xs text-muted">Installed into <code>{{ st.sdk_root }}</code>. Nothing else on this computer is changed.</p>
+        <p class="mt-2 text-xs text-muted">Installed into <code :title="st.sdk_root">{{ shortPath(st.sdk_root) }}</code>. Nothing else on this computer is changed.</p>
       </Card>
 
-      <Card v-for="l in toAccept" :key="l.id" class="mt-4" :title="`Licence: ${l.id}`" subtitle="Google's terms for this software. Please read them.">
-        <pre class="max-h-64 overflow-auto whitespace-pre-wrap rounded border border-line bg-surface p-3 text-xs leading-relaxed" tabindex="0" :data-testid="`licence-${l.id}`">{{ l.text }}</pre>
-        <label class="mt-3 flex items-center gap-2 text-sm">
-          <input v-model="ticked[l.id]" type="checkbox" :data-testid="`accept-${l.id}`" />
-          I have read and accept this licence
-        </label>
+      <Card class="mt-4" title="Google's licences" :subtitle="`Open and read each one, then accept it (${toAccept.length} to accept).`">
+        <div v-for="l in toAccept" :key="l.id" class="border-t border-line py-2 first:border-t-0 first:pt-0">
+          <details @toggle="opened[l.id] = opened[l.id] || ($event.target as HTMLDetailsElement).open">
+            <summary class="cursor-pointer text-sm font-medium">{{ l.id }}</summary>
+            <pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded border border-line bg-surface p-3 text-xs leading-relaxed" tabindex="0" :data-testid="`licence-${l.id}`">{{ l.text }}</pre>
+          </details>
+          <label class="mt-2 flex items-center gap-2 text-sm" :class="opened[l.id] ? '' : 'text-muted'">
+            <input v-model="ticked[l.id]" type="checkbox" :disabled="!opened[l.id]" :data-testid="`accept-${l.id}`" />
+            I have read and accept this licence<span v-if="!opened[l.id]" class="text-xs"> (open it first)</span>
+          </label>
+        </div>
       </Card>
 
       <ErrorText v-if="actionErr" class="mt-4" :error="actionErr" />

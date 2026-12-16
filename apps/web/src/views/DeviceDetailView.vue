@@ -99,6 +99,16 @@ const installable = computed(() => (catalog.data.value?.items ?? []).filter((a) 
 
 // Snapshots
 const snapName = ref('')
+// Why this device cannot be snapshotted right now ('' when it can).
+const snapshotBlocked = computed(() => {
+  const d = dev.data.value
+  if (!d) return ''
+  if (d.engine === 'redroid') return 'Redroid cannot take snapshots yet.'
+  if (d.secrets_used)
+    return 'This device has typed a workflow secret, so it cannot become a template: every clone would get a copy. Create a new device for templates and keep secrets off it.'
+  if (d.state !== 'stopped') return 'Stop the device first: a snapshot is taken from a stopped device.'
+  return ''
+})
 const snapshot = useAction(async () => {
   await api.post(`/devices/${props.id}/snapshots`, { name: snapName.value })
   toast('Snapshot requested')
@@ -171,9 +181,9 @@ const cameraText = (p: { camera_back: string; camera_front: string }) =>
 
       <Tabs v-model="tab" :tabs="tabs" />
 
-      <div v-if="tab === 'overview'" class="grid gap-4 lg:grid-cols-2">
+      <div v-if="tab === 'overview'" class="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card title="Specification" :subtitle="dev.data.value.observed_spec ? 'Observed on the worker' : 'Requested (not yet observed)'">
-          <dl v-if="spec" class="grid grid-cols-2 gap-y-1.5 text-sm">
+          <dl v-if="spec" class="grid grid-cols-2 gap-x-2 gap-y-1.5 text-sm [&_dd]:min-w-0 [&_dd]:break-words">
             <dt class="text-muted">Profile</dt><dd>{{ dev.data.value.profile_name }}</dd>
             <dt class="text-muted">Image</dt><dd>{{ dev.data.value.image_name }}</dd>
             <dt class="text-muted">CPU</dt><dd>{{ spec.cpu_cores }} vCPU</dd>
@@ -211,18 +221,20 @@ const cameraText = (p: { camera_back: string; camera_front: string }) =>
         <ConditionsCard :device="dev.data.value" :can-operate="s.can('device.operate')" class="lg:col-span-2" @changed="dev.reload(true)" />
         <Card title="Recent operations" class="lg:col-span-2">
           <StateView :empty="!dev.data.value.recent_operations?.length" empty-text="No operations yet">
-            <table>
-              <thead><tr><th>Kind</th><th>Status</th><th>Error</th><th>Created</th><th>Finished</th></tr></thead>
-              <tbody>
-                <tr v-for="o in dev.data.value.recent_operations" :key="o.id">
-                  <td class="font-mono text-xs">{{ o.kind }}</td>
-                  <td><Badge :state="o.status" /></td>
-                  <td class="max-w-80 text-xs text-danger">{{ o.error_code ? `${o.error_code}: ${o.error_message}` : '' }}</td>
-                  <td class="text-xs text-muted">{{ relTime(o.created_at) }}</td>
-                  <td class="text-xs text-muted">{{ relTime(o.finished_at) }}</td>
-                </tr>
-              </tbody>
-            </table>
+            <div class="overflow-x-auto">
+              <table>
+                <thead><tr><th>Kind</th><th>Status</th><th>Error</th><th>Created</th><th>Finished</th></tr></thead>
+                <tbody>
+                  <tr v-for="o in dev.data.value.recent_operations" :key="o.id">
+                    <td class="font-mono text-xs">{{ o.kind }}</td>
+                    <td><Badge :state="o.status" /></td>
+                    <td class="max-w-80 text-xs text-danger">{{ o.error_code ? `${o.error_code}: ${o.error_message}` : '' }}</td>
+                    <td class="text-xs text-muted">{{ relTime(o.created_at) }}</td>
+                    <td class="text-xs text-muted">{{ relTime(o.finished_at) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </StateView>
         </Card>
       </div>
@@ -230,7 +242,7 @@ const cameraText = (p: { camera_back: string; camera_front: string }) =>
       <LiveScreen v-else-if="tab === 'live'" :device="dev.data.value" />
 
       <div v-else-if="tab === 'apps'" class="space-y-4">
-        <Card v-if="s.can('device.operate')" title="Install an approved app" subtitle="Only approved apps from the catalog, verified by SHA-256 on the worker.">
+        <Card v-if="s.can('device.operate')" title="Install an approved app" subtitle="Apps approved in the catalog. The device gets exactly the file that was approved.">
           <form class="flex flex-wrap gap-2" @submit.prevent="install.run()">
             <label for="install-app" class="sr-only">App</label>
             <select id="install-app" v-model="installId" required class="min-w-64">
@@ -244,23 +256,25 @@ const cameraText = (p: { camera_back: string; camera_front: string }) =>
         </Card>
         <Card title="Installed apps">
           <StateView :loading="apps.loading.value" :error="apps.error.value" :empty="!apps.data.value?.items.length" empty-text="No apps installed through DroidFleet" @retry="apps.reload()">
-            <table>
-              <thead><tr><th>Package</th><th>Version</th><th>Status</th><th>SHA-256</th><th></th></tr></thead>
-              <tbody>
-                <tr v-for="a in apps.data.value?.items" :key="a.app_id">
-                  <td class="font-mono text-xs">{{ a.package_name }}</td>
-                  <td>{{ a.version_name }}</td>
-                  <td><Badge :state="a.status" /><div v-if="a.error" class="text-xs text-danger">{{ a.error }}</div></td>
-                  <td class="font-mono text-xs text-muted">{{ a.sha256.slice(0, 12) }}…</td>
-                  <td class="whitespace-nowrap text-right">
-                    <template v-if="s.can('device.operate') && a.status === 'installed'">
-                      <Button size="sm" :disabled="dev.data.value.state !== 'running'" @click="appAction.run(a.app_id, 'launch')">Launch</Button>
-                      <Button size="sm" variant="ghost" :disabled="dev.data.value.state !== 'running'" @click="appAction.run(a.app_id, 'stop')">Stop</Button>
-                    </template>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <div class="overflow-x-auto">
+              <table>
+                <thead><tr><th>Package</th><th>Version</th><th>Status</th><th>SHA-256</th><th></th></tr></thead>
+                <tbody>
+                  <tr v-for="a in apps.data.value?.items" :key="a.app_id">
+                    <td class="font-mono text-xs">{{ a.package_name }}</td>
+                    <td>{{ a.version_name }}</td>
+                    <td><Badge :state="a.status" /><div v-if="a.error" class="text-xs text-danger">{{ a.error }}</div></td>
+                    <td class="font-mono text-xs text-muted">{{ a.sha256.slice(0, 12) }}…</td>
+                    <td class="whitespace-nowrap text-right">
+                      <template v-if="s.can('device.operate') && a.status === 'installed'">
+                        <Button size="sm" :disabled="dev.data.value.state !== 'running'" @click="appAction.run(a.app_id, 'launch')">Launch</Button>
+                        <Button size="sm" variant="ghost" :disabled="dev.data.value.state !== 'running'" @click="appAction.run(a.app_id, 'stop')">Stop</Button>
+                      </template>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </StateView>
           <ErrorText :error="appAction.error.value" class="mt-2" />
         </Card>
@@ -270,11 +284,11 @@ const cameraText = (p: { camera_back: string; camera_front: string }) =>
         <form v-if="s.can('device.manage')" class="flex flex-wrap gap-2" @submit.prevent="snapshot.run()">
           <label for="snap-name" class="sr-only">Snapshot name</label>
           <input id="snap-name" v-model="snapName" required placeholder="baseline-2026-12" class="min-w-64" />
-          <Button type="submit" variant="primary" :loading="snapshot.busy.value" :disabled="dev.data.value.state !== 'stopped' || dev.data.value.secrets_used">Take snapshot</Button>
+          <Button type="submit" variant="primary" :loading="snapshot.busy.value" :disabled="!!snapshotBlocked">Take snapshot</Button>
         </form>
+        <p v-if="snapshotBlocked" class="mt-2 rounded-md bg-surface px-3 py-2 text-sm" data-testid="snapshot-blocked">{{ snapshotBlocked }}</p>
         <p class="mt-2 text-xs text-muted">
-          Snapshot/restore depends on the engine. Mock supports it; Redroid does not in this build (the API returns <span class="font-mono">unsupported</span>). Clone from
-          snapshots on the Catalog page.
+          Snapshots work on real Android (emulator) and the simulated engine, not yet on Redroid. Make clones from a snapshot on the Catalog page.
         </p>
         <ErrorText :error="snapshot.error.value" class="mt-2" />
       </Card>

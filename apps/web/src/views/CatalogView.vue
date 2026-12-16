@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { api } from '@/api/client'
-import type { App, HardwarePreset, Image, Integration, Profile, SecretRef } from '@/api/types'
-import { samePeripherals } from '@/lib/availability'
+import type { App, HardwarePreset, Image, Integration, Profile, SecretRef, Worker } from '@/api/types'
+import { availability, canRun, samePeripherals } from '@/lib/availability'
 import { useSession } from '@/stores/session'
 import { useAction, useResource } from '@/composables/useResource'
 import { toast } from '@/composables/toast'
@@ -40,6 +40,9 @@ const tabs = [
 const profiles = useResource(() => api.get<{ items: Profile[] }>('/profiles'))
 const presets = useResource(() => api.get<{ items: HardwarePreset[] }>('/hardware-presets'))
 const images = useResource(() => api.get<{ items: Image[] }>('/images'))
+// Whether each image can run on this computer (or the online workers) right now; null while unknown.
+const workersList = useResource(() => api.get<{ items: Worker[] }>('/workers'))
+const avail = computed(() => (workersList.data.value ? availability(workersList.data.value.items) : null))
 const apps = useResource(() => api.get<{ items: App[] }>('/apps'))
 const secrets = useResource(() => api.get<{ items: SecretRef[] }>('/secrets'))
 const integrations = useResource(() => api.get<{ items: Integration[] }>('/integrations'))
@@ -202,67 +205,83 @@ const clone = useAction(async () => {
   <Card v-else-if="tab === 'images'" title="Android images" subtitle="Images must be license-reviewed and approved before devices can use them.">
     <template #actions><Button v-if="s.can('catalog.manage')" size="sm" variant="primary" @click="showImage = true">Register image</Button></template>
     <StateView :loading="images.loading.value" :error="images.error.value" :empty="!images.data.value?.items.length" @retry="images.reload()">
-      <table>
-        <thead><tr><th>Name</th><th>Engine</th><th>ABI</th><th>Android</th><th>Source</th><th>Status</th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="i in images.data.value?.items" :key="i.id">
-            <td class="font-medium">{{ i.name }}</td><td>{{ i.engine }}</td><td>{{ i.abi }}</td><td>{{ i.android_version }}</td>
-            <td class="max-w-64 truncate font-mono text-xs" :title="i.source_ref">{{ i.source_ref }}</td>
-            <td><Badge :tone="i.approved ? 'ok' : 'warn'">{{ i.approved ? 'approved' : 'pending review' }}</Badge></td>
-            <td class="text-right">
-              <Button v-if="s.can('catalog.manage') && !i.approved" size="sm" @click="(approveTarget = i), (licenseReviewed = false)">Approve…</Button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="overflow-x-auto">
+        <table>
+          <thead><tr><th>Name</th><th>Engine</th><th>ABI</th><th>Android</th><th>Source</th><th>Licence review</th><th>{{ s.localMode ? 'On this computer' : 'On workers' }}</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="i in images.data.value?.items" :key="i.id">
+              <td class="font-medium">{{ i.name }}</td><td>{{ i.engine }}</td><td>{{ i.abi }}</td><td>{{ i.android_version }}</td>
+              <td class="max-w-64 truncate font-mono text-xs" :title="i.source_ref">{{ i.source_ref }}</td>
+              <td><Badge :tone="i.approved ? 'ok' : 'warn'">{{ i.approved ? 'approved' : 'pending review' }}</Badge></td>
+              <td data-testid="image-runs-here">
+                <Badge v-if="!avail" tone="info">checking…</Badge>
+                <Badge v-else-if="canRun(i, avail)" tone="ok">ready</Badge>
+                <span v-else class="text-xs text-muted">
+                  {{ i.engine === 'avd' ? 'not installed' : 'not available' }}
+                  <RouterLink v-if="i.engine === 'avd' && s.localMode" to="/setup/android" class="ml-1 text-brand hover:underline">Set up</RouterLink>
+                </span>
+              </td>
+              <td class="text-right">
+                <Button v-if="s.can('catalog.manage') && !i.approved" size="sm" @click="(approveTarget = i), (licenseReviewed = false)">Approve…</Button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </StateView>
   </Card>
 
-  <Card v-else-if="tab === 'apps'" title="Apps" subtitle="Only approved APKs can be installed. The worker verifies SHA-256 before installing.">
+  <Card v-else-if="tab === 'apps'" title="Apps" subtitle="Only approved apps can be installed. Each install is checked against the exact file that was approved.">
     <template #actions><Button v-if="s.can('catalog.manage')" size="sm" variant="primary" @click="showUpload = true">Upload APK</Button></template>
     <StateView :loading="apps.loading.value" :error="apps.error.value" :empty="!apps.data.value?.items.length" @retry="apps.reload()">
-      <table>
-        <thead><tr><th>Package</th><th>Version</th><th>Size</th><th>SHA-256</th><th>Status</th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="a in apps.data.value?.items" :key="a.id">
-            <td class="font-mono text-xs">{{ a.package_name }} <Badge v-if="a.builtin" tone="info" class="ml-1">built-in synthetic</Badge></td>
-            <td>{{ a.version_name }}</td><td>{{ bytes(a.size_bytes) }}</td>
-            <td class="font-mono text-xs text-muted">{{ a.sha256.slice(0, 16) }}…</td>
-            <td><Badge :tone="a.approved ? 'ok' : 'warn'">{{ a.approved ? 'approved' : 'pending' }}</Badge></td>
-            <td class="text-right"><Button v-if="s.can('catalog.manage') && !a.approved" size="sm" @click="(approveApp = a), (restatedSha = '')">Approve…</Button></td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="overflow-x-auto">
+        <table>
+          <thead><tr><th>Package</th><th>Version</th><th>Size</th><th>SHA-256</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="a in apps.data.value?.items" :key="a.id">
+              <td class="font-mono text-xs">{{ a.package_name }} <Badge v-if="a.builtin" tone="info" class="ml-1">built-in synthetic</Badge></td>
+              <td>{{ a.version_name }}</td><td>{{ bytes(a.size_bytes) }}</td>
+              <td class="font-mono text-xs text-muted">{{ a.sha256.slice(0, 16) }}…</td>
+              <td><Badge :tone="a.approved ? 'ok' : 'warn'">{{ a.approved ? 'approved' : 'pending' }}</Badge></td>
+              <td class="text-right"><Button v-if="s.can('catalog.manage') && !a.approved" size="sm" @click="(approveApp = a), (restatedSha = '')">Approve…</Button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </StateView>
   </Card>
 
   <Card v-else-if="tab === 'snapshots'" title="Snapshots" subtitle="Clean device templates. Clone to create new devices from a known state.">
     <StateView :loading="snapshots.loading.value" :error="snapshots.error.value" :empty="!snapshots.data.value?.items.length" empty-text="No snapshots" empty-hint="Take one from a stopped device's Snapshots tab." @retry="snapshots.reload()">
-      <table>
-        <thead><tr><th>Name</th><th>Source device</th><th>Engine</th><th>Status</th><th>Created</th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="x in snapshots.data.value?.items" :key="x.id">
-            <td class="font-medium">{{ x.name }}</td><td>{{ x.device_name ?? '—' }}</td><td>{{ x.engine }}</td><td><Badge :state="x.status" /></td>
-            <td class="text-xs text-muted">{{ relTime(x.created_at) }}</td>
-            <td class="text-right"><Button v-if="s.can('device.manage') && x.status === 'ready'" size="sm" @click="(cloneFrom = x), (cloneName = ''), (cloneFresh = false)">Clone…</Button></td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="overflow-x-auto">
+        <table>
+          <thead><tr><th>Name</th><th>Source device</th><th>Engine</th><th>Status</th><th>Created</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="x in snapshots.data.value?.items" :key="x.id">
+              <td class="font-medium">{{ x.name }}</td><td>{{ x.device_name ?? '—' }}</td><td>{{ x.engine }}</td><td><Badge :state="x.status" /></td>
+              <td class="text-xs text-muted">{{ relTime(x.created_at) }}</td>
+              <td class="text-right"><Button v-if="s.can('device.manage') && x.status === 'ready'" size="sm" @click="(cloneFrom = x), (cloneName = ''), (cloneFresh = false)">Clone…</Button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </StateView>
   </Card>
 
   <Card v-else-if="tab === 'secrets'" title="Secrets" subtitle="Encrypted at rest (AES-256-GCM). Values are write-only and resolved by the worker only for steps that reference them.">
     <template #actions><Button v-if="s.can('secret.manage')" size="sm" variant="primary" @click="showSecret = true">Add / rotate secret</Button></template>
     <StateView :loading="secrets.loading.value" :error="secrets.error.value" :empty="!secrets.data.value?.items.length" @retry="secrets.reload()">
-      <table>
-        <thead><tr><th>Name</th><th>Created</th><th>Rotated</th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="x in secrets.data.value?.items" :key="x.id">
-            <td class="font-mono text-xs">{{ x.name }}</td><td class="text-xs text-muted">{{ relTime(x.created_at) }}</td><td class="text-xs text-muted">{{ relTime(x.rotated_at) }}</td>
-            <td class="text-right"><Button v-if="s.can('secret.manage')" size="sm" variant="ghost" @click="delSecret.run(x)">Delete</Button></td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="overflow-x-auto">
+        <table>
+          <thead><tr><th>Name</th><th>Created</th><th>Rotated</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="x in secrets.data.value?.items" :key="x.id">
+              <td class="font-mono text-xs">{{ x.name }}</td><td class="text-xs text-muted">{{ relTime(x.created_at) }}</td><td class="text-xs text-muted">{{ relTime(x.rotated_at) }}</td>
+              <td class="text-right"><Button v-if="s.can('secret.manage')" size="sm" variant="ghost" @click="delSecret.run(x)">Delete</Button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <ErrorText :error="delSecret.error.value" />
     </StateView>
   </Card>
@@ -270,15 +289,17 @@ const clone = useAction(async () => {
   <Card v-else-if="tab === 'integrations'" title="HTTP integrations" subtitle="The only hosts workflows may call. Requests go through the control plane with SSRF protection.">
     <template #actions><Button v-if="s.can('catalog.manage')" size="sm" variant="primary" @click="showInt = true">Add integration</Button></template>
     <StateView :loading="integrations.loading.value" :error="integrations.error.value" :empty="!integrations.data.value?.items.length" empty-text="No integrations" @retry="integrations.reload()">
-      <table>
-        <thead><tr><th>Name</th><th>Base URL</th><th>Private networks</th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="x in integrations.data.value?.items" :key="x.id">
-            <td class="font-mono text-xs">{{ x.name }}</td><td class="font-mono text-xs">{{ x.base_url }}</td><td>{{ x.allow_private ? 'allowed' : 'blocked' }}</td>
-            <td class="text-right"><Button v-if="s.can('catalog.manage')" size="sm" variant="ghost" @click="delInt.run(x)">Delete</Button></td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="overflow-x-auto">
+        <table>
+          <thead><tr><th>Name</th><th>Base URL</th><th>Private networks</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="x in integrations.data.value?.items" :key="x.id">
+              <td class="font-mono text-xs">{{ x.name }}</td><td class="font-mono text-xs">{{ x.base_url }}</td><td>{{ x.allow_private ? 'allowed' : 'blocked' }}</td>
+              <td class="text-right"><Button v-if="s.can('catalog.manage')" size="sm" variant="ghost" @click="delInt.run(x)">Delete</Button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </StateView>
   </Card>
 

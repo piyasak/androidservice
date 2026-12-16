@@ -37,7 +37,7 @@ function link(a: Alert): string | null {
     </select>
   </PageHeader>
   <ErrorText :error="act.error.value" class="mb-2" />
-  <div class="rounded-lg border border-line bg-panel">
+  <div class="overflow-x-auto rounded-lg border border-line bg-panel">
     <StateView :loading="list.loading.value" :error="list.error.value" :empty="!list.data.value?.items.length" empty-text="No alerts" @retry="list.reload()">
       <table>
         <thead><tr><th>Severity</th><th>Alert</th><th>Status</th><th>Raised</th><th></th></tr></thead>

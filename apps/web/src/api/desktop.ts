@@ -91,3 +91,27 @@ export function skipSetup(skip = true): void {
     /* storage unavailable: the prompt shows again next launch */
   }
 }
+
+const PROMPTED_KEY = 'df.androidSetup.prompted'
+
+/** Whether Android setup was already opened by itself once (later launches show a banner on Devices instead). */
+export function setupPrompted(): boolean {
+  try {
+    return localStorage.getItem(PROMPTED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function markSetupPrompted(): void {
+  try {
+    localStorage.setItem(PROMPTED_KEY, '1')
+  } catch {
+    /* storage unavailable: the prompt may show again next launch */
+  }
+}
+
+/** A path with the home folder shown as "~" (the full path stays available as a tooltip). */
+export function shortPath(p: string): string {
+  return p.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/, '~')
+}
