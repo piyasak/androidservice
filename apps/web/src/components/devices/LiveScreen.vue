@@ -139,9 +139,15 @@ function disconnect() {
   status.value = 'idle'
 }
 
-watch(running, (r) => {
-  if (!r) disconnect()
-})
+// Watching starts by itself while the device runs; Take control stays an explicit step.
+watch(
+  running,
+  (r) => {
+    if (!r) disconnect()
+    else if (status.value === 'idle') void connect('view')
+  },
+  { immediate: true },
+)
 onBeforeUnmount(() => {
   disconnect()
   if (src.value) URL.revokeObjectURL(src.value)
@@ -195,7 +201,8 @@ onBeforeUnmount(() => {
       <p v-if="!canControl" class="text-xs text-muted">Your role can watch but not control devices.</p>
       <ErrorText :error="error" />
       <p class="text-xs text-muted">
-        Transport: JPEG frames over WebSocket (≤8 fps). WebRTC is not implemented in this build. Sessions are tenant-scoped, short-lived and audited.
+        <span v-if="canControl">Take control to tap, swipe and type on the device. </span>
+        <span class="underline decoration-dotted" title="JPEG frames over WebSocket, up to 8 per second. Sessions are short-lived and recorded in the audit log.">About live view</span>
       </p>
 
       <div v-if="mode === 'control' && status === 'live'" class="space-y-3 rounded-lg border border-line p-3">
