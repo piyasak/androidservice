@@ -290,10 +290,45 @@ func (s *Server) applyOpEffects(ctx context.Context, tx pgx.Tx, o opRow, req con
 			if _, err := tx.Exec(ctx, `UPDATE devices SET restart_count=0 WHERE id=$1 AND restart_window_start < now()-interval '10 minutes'`, dev); err != nil {
 				return evs, err
 			}
+			// The adapters reset conditions at start.
+			if _, err := tx.Exec(ctx, `UPDATE devices SET conditions='{}' WHERE id=$1`, dev); err != nil {
+				return evs, err
+			}
 		}
 		return evs, state(adapters.StateRunning)
 	case contracts.OpDeviceStop:
+		if ok {
+			if _, err := tx.Exec(ctx, `UPDATE devices SET conditions='{}' WHERE id=$1`, dev); err != nil {
+				return evs, err
+			}
+		}
 		return evs, state(adapters.StateStopped)
+	case contracts.OpSetConditions:
+		if !ok {
+			return evs, nil
+		}
+		var p contracts.ConditionsPayload
+		if err := json.Unmarshal(o.Payload, &p); err != nil {
+			return evs, err
+		}
+		var cur adapters.Conditions
+		var b []byte
+		if err := tx.QueryRow(ctx, `SELECT conditions FROM devices WHERE id=$1 FOR UPDATE`, dev).Scan(&b); err != nil {
+			return evs, err
+		}
+		if err := json.Unmarshal(b, &cur); err != nil {
+			return evs, err
+		}
+		next := cur.Merge(p.Conditions)
+		nb, err := json.Marshal(next)
+		if err != nil {
+			return evs, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE devices SET conditions=$2, updated_at=now() WHERE id=$1`, dev, nb); err != nil {
+			return evs, err
+		}
+		evs = append(evs, func() { s.publishEvent(o.TenantID, "device.updated", dev, map[string]any{"conditions": next}) })
+		return evs, nil
 	case contracts.OpDeviceDelete:
 		if ok {
 			if _, err := tx.Exec(ctx, `UPDATE device_leases SET released_at=now() WHERE device_id=$1 AND released_at IS NULL`, dev); err != nil {

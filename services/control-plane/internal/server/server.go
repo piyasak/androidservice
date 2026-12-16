@@ -229,6 +229,7 @@ func (s *Server) tenantRoutes(r chi.Router) {
 	r.Patch("/devices/{id}", s.route(auth.PermDeviceManage, s.patchDevice))
 	r.Delete("/devices/{id}", s.route(auth.PermDeviceManage, s.deleteDevice))
 	r.Post("/devices/{id}/actions", s.route(auth.PermDeviceOperate, s.deviceAction))
+	r.Post("/devices/{id}/conditions", s.route(auth.PermDeviceOperate, s.setDeviceConditions))
 	r.Post("/devices/{id}/sessions", s.route(auth.PermDeviceView, s.createSession))
 	r.Get("/devices/{id}/apps", s.route(auth.PermRead, s.listDeviceApps))
 	r.Post("/devices/{id}/apps", s.route(auth.PermDeviceOperate, s.installApp))

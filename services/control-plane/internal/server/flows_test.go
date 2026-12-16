@@ -12,6 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/piyasak/androidservice/adapters"
+	"github.com/piyasak/androidservice/adapters/mock"
 	"github.com/piyasak/androidservice/services/control-plane/internal/entitlement"
 )
 
@@ -843,4 +844,42 @@ func TestTemplatePeripherals(t *testing.T) {
 		t.Fatalf("engine_defaults patch kept peripherals: %v", got["hardware"])
 	}
 	e.req(422, admin, "PATCH", "/api/v1/profiles/"+id, map[string]any{"engine_defaults": true, "hardware": good})
+}
+
+func TestDeviceConditions(t *testing.T) {
+	e := newEnv(t)
+	m := mock.New(mock.Options{BootDelay: 30 * time.Millisecond})
+	e.startWorker(admin, "w-cond", m)
+	e.workerOnline(admin, 1)
+	d := e.createDevice(admin, "cond", false, nil)
+	e.waitState(admin, d, "stopped")
+	path := "/api/v1/devices/" + d + "/conditions"
+
+	e.req(409, operator, "POST", path, map[string]any{"network": "edge"}) // not running
+	e.req(202, operator, "POST", "/api/v1/devices/"+d+"/actions", map[string]any{"action": "start"})
+	e.waitState(admin, d, "running")
+	e.req(422, operator, "POST", path, map[string]any{}) // nothing to change
+	e.req(422, operator, "POST", path, map[string]any{"network": "6g", "battery": map[string]any{"level": 101}})
+	e.req(403, viewer, "POST", path, map[string]any{"network": "edge"})
+
+	waitOp := func(op string) {
+		eventually(t, 10*time.Second, "conditions op", func() bool {
+			return e.req(200, operator, "GET", "/api/v1/operations/"+op, nil)["status"] == "succeeded"
+		})
+	}
+	waitOp(e.req(202, operator, "POST", path, map[string]any{"network": "edge", "location": map[string]any{"lat": 13.7563, "lon": 100.5018}})["operation_id"].(string))
+	waitOp(e.req(202, operator, "POST", path, map[string]any{"battery": map[string]any{"level": 12, "charging": false}})["operation_id"].(string))
+	c := e.req(200, viewer, "GET", "/api/v1/devices/"+d, nil)["conditions"].(map[string]any)
+	if c["network"] != "edge" || c["battery"].(map[string]any)["level"] != float64(12) || c["location"].(map[string]any)["lat"] != 13.7563 {
+		t.Fatalf("stored conditions: %v", c)
+	}
+	if got := m.ConditionsOf(d); got.Network != "edge" || got.Battery == nil || got.Location == nil {
+		t.Fatalf("worker conditions: %+v", got)
+	}
+	// Stopping ends them.
+	e.req(202, operator, "POST", "/api/v1/devices/"+d+"/actions", map[string]any{"action": "stop"})
+	e.waitState(admin, d, "stopped")
+	eventually(t, 5*time.Second, "conditions cleared", func() bool {
+		return len(e.req(200, viewer, "GET", "/api/v1/devices/"+d, nil)["conditions"].(map[string]any)) == 0
+	})
 }
